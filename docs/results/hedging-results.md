@@ -4,7 +4,9 @@ This page records what the Deep Hedging model of [hedging-training.md](hedging-t
 
 The page has two parts. The checks come first. They pin each built part on its own: the bank of scenarios, the baselines and the training loop. The evaluations follow. They score the trained network against the hedges a desk would use without a network: no hedge, the daily delta hedge, and two bands tuned on held-out paths.
 
-In short, the network has the mildest loss tail of every hedger under proportional costs. Its edge is about a fifth of the best band's tail loss at a 1% cost, and smaller at 0.1%. It comes from a narrower spread of outcomes, not from cheaper trading. Two design questions are settled along the way. The distance to the exercise boundary adds at most a cent as an input, and the network keeps its lead when the holder exercises late. The fixed-fee experiments stopped partway through, and their results will be added once the rest has run.
+In short, the network has the mildest loss tail of every hedger under proportional costs. Its edge is about a fifth of the best band's tail loss at a 1% cost, and smaller at 0.1%. It comes from a narrower spread of outcomes, not from cheaper trading. Two design questions are settled along the way. The distance to the exercise boundary adds at most a cent as an input, and the network keeps its lead when the holder exercises late.
+
+Under a fixed fee per trade the picture changes. The network only ties the best band, once that band trades back to delta rather than to its edge. Training is also the weak point there. Most runs freeze for tens of epochs, and the CVaR threshold is still falling when training stops. A retrain with a faster threshold is running, so these fee results are provisional.
 
 ## How to read this page
 
@@ -30,10 +32,11 @@ In short, the network has the mildest loss tail of every hedger under proportion
 | [First evaluation](#first-evaluation) | At a 1% cost the tuned bands more than halve the delta hedge's tail loss. Whalley-Wilmott is the best baseline. |
 | [Setting of the network experiments](#setting-of-the-network-experiments) | The banks, network, training and scoring that every experiment below shares. |
 | [The network beats the tuned bands under proportional costs](#the-network-beats-the-tuned-bands-under-proportional-costs) | The network's tail loss is about a fifth below the best band's at 1%, and about 15% below at 0.1%. |
-| [Learning rates](#learning-rates) | The network trains best at `lr` = 1e-2. The CVaR threshold's rate does not change the result. |
+| [Learning rates](#learning-rates) | The network trains best at `lr` = 1e-2. The CVaR threshold's rate does not change the result at a 1% cost. |
 | [The boundary input adds at most a cent](#the-boundary-input-adds-at-most-a-cent) | The distance to the exercise boundary repeats what the network already knows, so it stays off. |
 | [A late holder changes little for a hedger](#a-late-holder-changes-little-for-a-hedger) | A holder who exercises late hurts the unhedged writer, but the network keeps its lead. |
-| [Limits and open questions](#limits-and-open-questions) | Fixed fees, scores per region of the family, a small positive mean, and soft actor-critic (SAC). |
+| [Under a fixed fee the network only ties the best band](#under-a-fixed-fee-the-network-only-ties-the-best-band) | $`\kappa`$ = 0.003 trains best. Its lead over Whalley-Wilmott trading to delta is about a dime, and most runs freeze for tens of epochs. Provisional. |
+| [Limits and open questions](#limits-and-open-questions) | The fee retrain, a band that can trade inside itself, scores per region of the family, a small positive mean, and soft actor-critic (SAC). |
 | [Reproducing the runs](#reproducing-the-runs) | The commands, with their cost. |
 
 ## Dataset checks
@@ -195,9 +198,9 @@ Every experiment below shares this setting, unless its section says otherwise.
 
 The runs come from two rounds on the same banks, `artifacts/runs/exp_overnight/data/tree`:
 - **Round 1**, 50 epochs, `artifacts/runs/exp_overnight`: the network's learning rate, the boundary input, the late holder, and a first fee sweep at three values of the fee's smoothing scale.
-- **Round 2**, 100 epochs, `artifacts/runs/exp_round2`: the proportional costs, the threshold's learning rate, and a wider fee sweep, stopped partway through ([Limits and open questions](#limits-and-open-questions)).
+- **Round 2**, 100 epochs, `artifacts/runs/exp_round2`: the proportional costs, the threshold's learning rate, and a wider fee sweep. The sweep stopped after 6 of its 20 runs, and round 2b ran the other 14 into the same folder.
 
-Each round's folder holds the training histories, the test reports and the logs. Its analysis folder holds two scripts, one that averages the reports over seeds and one that computes the SEs, each with its output saved next to it as a text file. The **Source** lines below give the full paths.
+Each round's folder holds the training histories, the test reports and the logs. Its analysis folder holds the scripts that average the reports over seeds and compute the SEs, each with its output saved next to it as a text file. The **Source** lines below give the full paths.
 
 ## The network beats the tuned bands under proportional costs
 
@@ -274,11 +277,11 @@ At 0.1% every hedger sits close to the delta hedge, because trading is cheap. Th
 
 The threshold's rate does not matter here. A faster rate brings $`w`$ to its level within a few epochs instead of about forty, at the price of more jitter. The final scores are the same within the spread between seeds. So the slow threshold of round 1 did not hold training back at a 1% cost. The default `w_lr` stays 1e-2.
 
-**Why the lag is harmless.** This is a hypothesis, not a measurement. While $`w`$ sits above the 95% quantile, the gradient reaches only the paths whose loss exceeds $`w`$, a smaller and more extreme tail. The network then trains on the right direction, the worst paths, just on fewer of them. Once $`w`$ arrives, it trains on the full 5% tail, with time left to finish.
+**Why the lag is harmless at a 1% cost.** This is a hypothesis, not a measurement. While $`w`$ sits above the 95% quantile, the gradient reaches only the paths whose loss exceeds $`w`$, a smaller and more extreme tail. The network then trains on the right direction, the worst paths, just on fewer of them. Once $`w`$ arrives, it trains on the full 5% tail, with time left to finish.
 
 **Critique.**
 - The network's rate was chosen on one seed, and the margin between 3e-3 and 1e-2 is small. Since the training is long and the final scores of the four seeds agree, the choice probably does not matter much.
-- The threshold's rate was compared at a 1% cost only. With a fixed fee, $`w`$ starts much higher, since the untrained network pays the fee on every daily trade. A faster threshold could matter there. The fee sweep runs at 1e-2 and has not tested it.
+- The threshold's rate was compared at a 1% cost only. Under a fixed fee the lag is not harmless. There $`w`$ starts near 20, and it is still falling at epoch 100. The paths above it can also all be unhedged, which leaves the network with no gradient at all ([Under a fixed fee the network only ties the best band](#under-a-fixed-fee-the-network-only-ties-the-best-band)).
 
 ## The boundary input adds at most a cent
 
@@ -324,9 +327,98 @@ Network CVaR 95% on the test bank, in dollars. "On minus off" pairs the two runs
 
 **Critique.** The network loses about as much as the bands do, so there is no sign that it learned the late rule itself. It keeps its lead because the late holder costs every hedger about the same. A holder who misses the boundary by more than 5%, or at random, has not been tested. The late shift is also known in advance here. A real desk would not know how late its counterparty is.
 
+## Under a fixed fee the network only ties the best band
+
+**Status.** Provisional. These networks were still improving when training stopped, and a retrain with a faster CVaR threshold is running ([Limits and open questions](#limits-and-open-questions)).
+
+**Question.** A fixed fee $`f`$ is charged on every trade, whatever its size. Which smoothing scale $`\kappa`$ of the fee's gradient trains the network best? How often does a network get stuck? And does it still beat the tuned bands?
+
+**Setting.** Rounds 2 and 2b, 100 epochs, a $0.05 fee per trade on top of the 1% cost, `w_lr` = 1e-2. $`\kappa`$ takes the values 0.001, 0.003, 0.01, 0.03 and 0.1 shares, with 4 seeds each. The fee is straight-through, and $`\kappa`$ is the width of the smooth look-alike that gives its gradient ([hedging-training.md, The fixed fee: straight-through](hedging-training.md#the-fixed-fee-straight-through)). Every network is scored twice on the test bank. Once with the bands trading to their edge, as under proportional costs, and once with the bands trading to delta (`--band_target delta`), on wider grids.
+
+**Why two targets.** A band that trades to its edge makes the smallest trade that brings the position back inside. Under a proportional cost that is the cheapest move. Under a fixed fee it is wasteful, since the position sits on the edge and the next small move costs another full fee. Trading to delta buys as much slack as possible for each fee. The fee runs were first scored against edge bands only, which put the network's lead at about $1.5 instead of about $0.11 ([B-044](../../.claude/BUGS.md#b-044-fee-runs-scored-the-network-against-bands-that-trade-to-their-edge-only)).
+
+**The baselines.**
+
+| Hedger | Trades to | Tuned value | CVaR 95% ($) | Mean P&L ($) | Std P&L ($) | Entropic ($) | Mean costs ($) | Trades per path |
+|---|---|---|---|---|---|---|---|---|
+| No hedge | | | −15.256 | **−0.03** | 7.29 | 15.87 | **0** | **0** |
+| Delta, daily | | | −26.426 | −14.63 | 5.90 | 24.97 | 14.64 | 191 |
+| Fixed band | edge | half-width 0.1 | −8.726 | −3.80 | 1.98 | 8.43 | 3.82 | 44 |
+| Whalley-Wilmott | edge | $`\gamma`$ = 0.3 | −7.708 | −3.00 | 2.12 | 6.49 | 3.02 | 34 |
+| Fixed band | delta | half-width 0.2 | −6.554 | −2.01 | 1.91 | 9.16 | 2.03 | 4.8 |
+| Whalley-Wilmott | delta | $`\gamma`$ = 0.2 | **−6.330** | −2.15 | **1.70** | **4.54** | 2.16 | 7.6 |
+
+The delta-target grids are half-widths 0 to 0.4 shares and $`\gamma`$ from 0.005 to 1, and both optima are inside them.
+
+**The network, by smoothing scale.**
+
+| $`\kappa`$ (shares) | Best validation CVaR loss ($) | Test CVaR 95% ($) | Network minus Whalley-Wilmott to edge ($) | Network minus Whalley-Wilmott to delta ($) | Seeds ahead of Whalley-Wilmott to delta |
+|---|---|---|---|---|---|
+| 0.001 | 8.370 | −8.374 ± 3.649 | −0.67 | −2.04 | 0 of 4 |
+| **0.003** | **6.265** | **−6.223 ± 0.075** | **+1.49** | **+0.11** | **4 of 4** |
+| 0.01 | 6.632 | −6.581 ± 0.207 | +1.13 | −0.25 | 0 of 4 |
+| 0.03 | 6.723 | −6.699 ± 0.083 | +1.01 | −0.37 | 0 of 4 |
+| 0.1 | 6.716 | −6.692 ± 0.114 | +1.02 | −0.36 | 0 of 4 |
+
+The differences are of the seed means. At $`\kappa`$ = 0.001, seed 1 never learned (test CVaR −13.84), and the other three score −6.39 to −6.83.
+
+**The lead with its SE**, on the best seed of $`\kappa`$ = 0.003 (seed 2, test CVaR −6.126):
+
+| Band | Network minus the band, trading to edge ($) | Network minus the band, trading to delta ($) |
+|---|---|---|
+| Fixed band | +2.60 ± 0.06 | +0.43 ± 0.06 |
+| Whalley-Wilmott | +1.58 ± 0.05 | +0.20 ± 0.05 |
+
+**Source.** `artifacts/runs/exp_round2/report/fee_k*_s*.json` (bands to edge) and `artifacts/runs/exp_round2/report/fee_k*_s*_delta.json` (bands to delta), averaged in `artifacts/runs/exp_round2/analysis/fee_aggregate.txt`. The leads and SEs are in `artifacts/runs/exp_round2/analysis/fee_bootstrap.txt`. Unlike the other sections, the SEs are on seed 2, the best seed, so they bound the lead from above.
+
+**What the tables show.**
+- **$`\kappa`$ = 0.003 trains best.** It has the best validation score, the best test score and the smallest spread between seeds. Its gap to the larger $`\kappa`$ values, 0.36 to 0.48, is several times that spread. A very small $`\kappa`$ trains as well when it works, but it failed outright on one seed in four.
+- **Against the right baseline the lead is about a dime.** Trading to delta improves both bands by $1.4 to $2.2, because they trade 5 to 8 times per path instead of 34 to 44. The network's lead over Whalley-Wilmott falls from about $1.5 to about $0.11 on average. For the best seed it is about four times its SE, and for the weakest seed it is +0.02. The validation scores of neighbouring $`\gamma`$ also differ by 0.1 to 0.2, so the tuning noise is as large as the lead. At every other $`\kappa`$ the network is behind.
+- **The network wins on the tail only.** It trades about 25 times per path, 3 to 5 times as often as the delta-target bands. Its mean P&L is lower, −2.38 ± 0.12 for the network against −2.15 for Whalley-Wilmott, and its spread is wider, 2.05 against 1.70. It still ranks first on the entropic risk, 4.18 ± 0.06 for the network against 4.54. Under proportional costs the edge came from a narrower spread, so the fee changes where it comes from.
+
+**Why the network cannot trade to delta.** Its output is `clamp(δ_{k-1}, Δ_k + l_k, Δ_k + u_k)`, so a position outside the band always lands on its edge. The strategy that wins under a fixed fee, trading back inside the band, is not one it can represent. It makes up for that partly by trading less often than the edge bands do. This is a limit of the architecture, which Imaki et al. designed for proportional costs. It is not a limit of training.
+
+### Training under a fee freezes
+
+The networks under a fee do not train like those under proportional costs. Their validation score drops at epoch 1, then often stops moving, to four digits, for tens of epochs.
+
+| $`\kappa`$ (shares) | Runs frozen at the no-hedge level | Flat epochs per run, mean | Runs still improving at epoch 100 |
+|---|---|---|---|
+| 0.001 | 2 of 4 | 47 | 2 of 4 |
+| 0.003 | 2 of 4 | 27 | 4 of 4 |
+| 0.01 | 3 of 4 | 31 | 2 of 4 |
+| 0.03 | 2 of 4 | 40 | 3 of 4 |
+| 0.1 | 2 of 4 | 36 | 4 of 4 |
+
+A flat epoch is one whose validation CVaR loss is within $0.001 of the epoch before. "Frozen at the no-hedge level" means a validation loss of 15.27, the same tail as not hedging at all, held for 22 to 99 epochs. "Still improving" means a best epoch in the last five.
+
+**Source.** `artifacts/runs/exp_round2/hist/fee_k*_s*.json`, per run in `artifacts/runs/exp_round2/analysis/fee_aggregate.txt`, and the status lines of `artifacts/runs/exp_round2/status.txt`.
+
+**What freezes them.** The CVaR loss only sends gradient through the paths whose loss is above the threshold $`w`$. Under a fee, $`w`$ starts near 20, because the untrained network pays the fee on every daily trade. Within one or two epochs the network stops hedging the paths with the largest losses. From then on, the few paths still above $`w`$ hold no shares on any day, so their P&L does not depend on the network. The gradient is then exactly zero, and only $`w`$ moves, by about 0.13 per epoch. Once $`w`$ comes down to paths the network does trade on, a gradient comes back, as the hand-set $`w`$ below shows, and training restarts. One run, $`\kappa`$ = 0.001 seed 1, never restarted.
+
+| State of the reproduced run | $`w`$ ($) | Paths with loss above $`w`$, of 8,192 | Gradient norm |
+|---|---|---|---|
+| Untrained (epoch 0) | 20.13 | 391 | 2.75 |
+| Epoch 1 | 20.03 | 8 | 0.17 |
+| Epochs 2 and 3 | 19.89, 19.75 | 11, 12 | **0** |
+| Epoch 3's weights, $`w`$ set to 8 by hand | 8.00 | 1,482 | 0.063 |
+
+From epoch 2, the paths above $`w`$ hold 0 shares on every day.
+
+**Source.** `artifacts/runs/exp_round2/analysis/fee_plateau_grad.txt`. It reproduces the first 3 epochs of $`\kappa`$ = 0.001 seed 1, whose recorded $`w`$ it matches, and measures the gradient on 8,192 training paths. The full story is in [B-043](../../.claude/BUGS.md#b-043-fee-trained-hedging-networks-freeze-with-zero-gradient).
+
+**The threshold has not caught up at epoch 100.** In 18 of the 20 runs, $`w`$ is still falling at 0.10 to 0.14 per epoch over the last ten epochs. That is close to the fastest Adam moves it, about `w_lr` per step at 13 steps per epoch. At $`\kappa`$ = 0.003 seed 2, the final $`w`$ is 6.81. The network's real 95% loss quantile on the test bank is 5.40. So these networks trained on a deeper tail than the 5% they are scored on. Training longer helps a lot. Round 1's 50-epoch networks at $`\kappa`$ = 0.003 scored −8.21 on average, against −6.22 at 100 epochs.
+
+**Critique.**
+- **The fee results are a lower bound on the network.** Both the frozen phases and the lagging threshold cost it training time, so a faster threshold could widen its lead. That is what the retrain tests.
+- **The ranking of $`\kappa`$ is for this budget.** Each run loses a random number of epochs to a frozen phase, so part of the differences between $`\kappa`$ values may be luck in that phase.
+- **The SEs are on the best seed.** On an average seed the lead is about half as large, and on the weakest one it is within noise.
+- **The proportional-cost runs were scored against edge bands only.** That is the right target under proportional costs, but it has not been checked on these banks.
+
 ## Limits and open questions
 
-- **Fixed fees.** A fixed fee per trade, on top of the 1% cost, is the experiment left unfinished. In round 1 the networks were unstable under a fee, and several got stuck while still trading, with a tail loss between the tuned bands' and no hedge's, closer to no hedge. Round 2 trains longer and over a wider range of the fee's smoothing scale $`\kappa`$, and it stopped after 6 of its 20 runs. Its results will be added when all four seeds of every $`\kappa`$ are done.
+- **Fee retrain with a faster threshold.** Round 2c retrains $`\kappa`$ = 0.003 at `w_lr` = 1e-1, 4 seeds, 100 epochs, and scores each network against both band targets. At a 1% cost that rate brought $`w`$ to its level in about 7 epochs instead of 37 ([Learning rates](#learning-rates)). If the lead over Whalley-Wilmott trading to delta grows well past its SE, the gap was training. If it stays near a dime, it is the architecture.
+- **A band that can trade inside itself.** Under a fixed fee the best analytic bands trade back to delta, which the clamp cannot do ([Under a fixed fee the network only ties the best band](#under-a-fixed-fee-the-network-only-ties-the-best-band)). A third output, a target inside the band that the position jumps to when it leaves, would let the network learn that strategy. The choice to trade is discrete, so its gradient needs the same care as the fee's. This design is not built.
 - **Scores per region of the family.** A family score can hide a region where a hedger is weak, and a band tuned per region is the stronger baseline the [proportional-cost critique](#the-network-beats-the-tuned-bands-under-proportional-costs) asks for. An optional last step scores the test paths per bucket of maturity, volatility and moneyness, with bands tuned per bucket. At 3 × 3 × 2 = 18 buckets, a 10,000-contract validation bank leaves about 28 tail paths per bucket at 95%, so that step needs fewer buckets or a larger validation bank. A bank of 200 contracts × 1,000 paths would take about 3 GB of RAM with the current evaluation (an estimate from the array sizes).
 - **The delta hedge's small positive mean.** At zero cost it is under a cent but about two standard errors above 0, and known effects explain only a small part of it ([First evaluation](#first-evaluation)). A bank of 50,000 paths, or a control variate on the mean, would tell chance from a bias.
 - **SAC on the new P&L.** Whether SAC is retrained once for one comparison is decided at the end, once Deep Hedging has all its results.
@@ -366,5 +458,8 @@ python main.py test-hedge --test_path $D/tree/hedge_test.npz --valid_path $D/tre
 | Network rate | `--lr 1e-3`, `3e-3` or `1e-2`, `--seed 42` | | 50 |
 | Boundary input | add `--boundary_input` | | 50 |
 | Late holder | the `$D/late` banks | the `$D/late` banks | 50 |
+| Fixed fee | `--fixed 0.05 --kappa <κ>` on top of `--proportional 0.01` | once as is, once with `--band_target delta --band_widths 0 0.05 0.1 0.125 0.15 0.175 0.2 0.225 0.25 0.3 0.35 0.4 --risk_aversions 0.005 0.01 0.02 0.03 0.05 0.07 0.1 0.15 0.2 0.3 0.5 1.0` | 100 |
 
-**Aggregates and bootstrap.** `python artifacts/runs/exp_overnight/analysis/aggregate.py` and `python artifacts/runs/exp_overnight/analysis/bootstrap.py`, and the same two scripts in `artifacts/runs/exp_round2/analysis`. The aggregates take seconds. The bootstraps rescore a few networks on the test bank, a few minutes each.
+The test reads the costs from the checkpoint, so a fee network is scored at the fee it was trained on.
+
+**Aggregates and bootstrap.** `python artifacts/runs/exp_overnight/analysis/aggregate.py` and `python artifacts/runs/exp_overnight/analysis/bootstrap.py`, and the same two scripts in `artifacts/runs/exp_round2/analysis`. The fee sweep has three scripts of its own, `artifacts/runs/exp_round2/analysis/fee_aggregate.py` (seconds), `artifacts/runs/exp_round2/analysis/fee_bootstrap.py` and `artifacts/runs/exp_round2/analysis/fee_plateau_grad.py` (about a minute each). The rescore with bands to delta takes about 20 s per network. The aggregates take seconds. The bootstraps rescore a few networks on the test bank, a few minutes each.

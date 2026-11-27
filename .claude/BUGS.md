@@ -31,6 +31,8 @@ Open and deferred issues first, then newest first.
 
 | ID | Title | Area | Status | Found |
 |---|---|---|---|---|
+| [B-044](#b-044) | Fee runs scored the network against bands that trade to their edge only | Hedging and RL | open | 2026-11-27 |
+| [B-043](#b-043) | Fee-trained hedging networks freeze with zero gradient | Hedging and RL | open | 2026-11-27 |
 | [B-042](#b-042) | generate_hedge_dataset crashed at start with WinError 1450 | Hedging and RL | deferred | 2026-11-17 |
 | [B-041](#b-041) | train-hedge-legacy passed the path count as the value function's step count | Hedging and RL | fixed | 2026-11-15 |
 | [B-040](#b-040) | GBM drops a step when maturity * sampling is just below a whole number | Pricing | fixed | 2026-11-15 |
@@ -931,6 +933,34 @@ generalizes to is documented in `docs/architecture.md`, "Softplus
 reparameterization".
 
 ## Hedging and RL
+
+<a id="b-044"></a>
+
+### B-044 Fee runs scored the network against bands that trade to their edge only
+
+Status: open · Found: 2026-11-27 · Files: `optionpricing/ml/hedging/hedge_evaluation.py`, `scripts/test_hedge.py`
+
+**Symptom:** the 20 fee runs of `artifacts/runs/exp_round2` (a $0.05 fee on top of 1%) were scored by `test-hedge` with its default `--band_target edge`. Against those bands the best networks ($`\kappa`$ = 0.003) led Whalley-Wilmott by +1.49 on average, in CVaR 95% dollars. Rescored with `--band_target delta` and wider grids, Whalley-Wilmott goes from −7.71 to −6.33, and the lead falls to +0.11. Every other $`\kappa`$ falls behind it.
+
+**Root cause:** not a code error but a wrong default for this experiment. A band that trades to its edge leaves the position on the edge, so under a fixed fee the next small move pays another full fee. Trading to delta buys the most slack per fee. The legacy measurements had already found delta the better target under fixed fees (`docs/results/hedging-costs.md`), but the run script kept the default.
+
+**Impact:** any fee result scored with edge bands overstates the network's lead. No such number was written up. The proportional-cost results use edge bands, which suit proportional costs, but that has not been checked on the current banks.
+
+**Status:** open. `notes/overnight_experiments.ps1` now scores every fee network against both targets, and the fee reports have `_delta` twins. The open choice is whether `test-hedge` should tune the target too, or pick it from the costs, so the strongest band is always the one compared.
+
+<a id="b-043"></a>
+
+### B-043 Fee-trained hedging networks freeze with zero gradient
+
+Status: open · Found: 2026-11-27 · Files: `optionpricing/ml/hedging/hedge_training.py`
+
+**Symptom:** in the fee sweep of `artifacts/runs/exp_round2` (a $0.05 fee on top of 1%, `w_lr` = 1e-2, 100 epochs, 20 runs), the validation CVaR loss drops at epoch 1 and then stops moving, to four digits, for 11 to 98 epochs per run. In 11 of the 20 runs it freezes at 15.27, the tail of no hedge, for 22 to 99 epochs. One run ($`\kappa`$ = 0.001, seed 1) never leaves it and scores −13.84 on the test bank, against about −6.2 for the best runs. Under proportional costs alone none of this happens.
+
+**Root cause:** the Rockafellar-Uryasev CVaR loss only sends gradient through the paths whose loss is above the threshold $`w`$. Under a fee, $`w`$ starts near 20, because the untrained network, close to the delta hedge, trades on most days (145 trades per path on average in the reproduction) and pays the fee each time. Within an epoch or two the network stops hedging the paths with the largest losses. Those are the paths left above $`w`$, and they hold 0 shares on every day, so their P&L does not depend on the network. The gradient is then exactly 0. Only $`w`$ moves, at Adam's pace of about 0.13 per epoch, until it reaches paths the network trades on. Measured by reproducing the first epochs of $`\kappa`$ = 0.001 seed 1 (`artifacts/runs/exp_round2/analysis/fee_plateau_grad.py`). At epochs 2 and 3, 11 and 12 of 8,192 paths are above $`w`$, all unhedged, and the gradient norm is 0. With the same weights and $`w`$ set to 8 by hand, 1,482 paths are above it and the gradient norm is 0.063.
+
+**Impact:** the fee networks lose tens of epochs, and in 18 of 20 runs $`w`$ is still falling at 0.10 to 0.14 per epoch at epoch 100. For $`\kappa`$ = 0.003 seed 2 the final $`w`$ is 6.81, against a real 95% loss quantile of 5.40 on the test bank. So the fee results of `docs/results/hedging-results.md` understate the network, and the ranking of $`\kappa`$ is partly luck in the frozen phase.
+
+**Status:** open. Round 2c retrains $`\kappa`$ = 0.003 at `w_lr` = 1e-1, which brought $`w`$ to its level in about 7 epochs at a 1% cost. If it still freezes, the next things to try are resetting $`w`$ to the batch's 95% quantile each epoch, or starting it from the quantile of a trained band instead of the untrained network.
 
 <a id="b-042"></a>
 

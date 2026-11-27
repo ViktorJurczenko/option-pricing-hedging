@@ -10,7 +10,7 @@ This page explains the Deep Hedging model built in this project: what it does, h
 
 **Where it comes from.** The project's first hedger was a reinforcement-learning agent, Soft Actor-Critic (SAC). Its environment booked each hedge one day late ([B-037](../../.claude/BUGS.md#b-037-hedgingenv-applies-each-hedge-one-step-late)) and had no cash account ([B-038](../../.claude/BUGS.md#b-038-hedging-pl-has-no-cash-account-so-the-delta-baseline-hedges-the-wrong-liability)). Its exercise dates came from a rule fitted on the same paths it was tested on. Rather than patch it, I rebuilt the hedger on a correct P&L. SAC is kept as `train-hedge-legacy` and `test-hedge-legacy` for one later comparison.
 
-**Status.** Everything on this page is built and runs through the commands above. The network is trained and scored on the full banks, and [hedging-results.md](hedging-results.md) holds the results. The fixed-fee experiments stopped partway through and are yet to finish. The work is planned in [`.claude/PLAN.md`, Hedging rebuild](../../.claude/PLAN.md#hedging-rebuild).
+**Status.** Everything on this page is built and runs through the commands above. The network is trained and scored on the full banks, and [hedging-results.md](hedging-results.md) holds the results. The fixed-fee sweep has run, and a retrain with a faster CVaR threshold is in progress. The work is planned in [`.claude/PLAN.md`, Hedging rebuild](../../.claude/PLAN.md#hedging-rebuild).
 
 **Units.** Positions are in shares per option. Prices and P&L are per option at $`K`$ = 100, in dollars. Costs use a proportional rate $`\varepsilon`$ (1% means 1 cent per dollar traded) and a fixed fee $`f`$ per trade.
 
@@ -249,7 +249,7 @@ Straight-through is the only cheap option that keeps the P&L exact. Its approxim
 
 ### What it implies
 
-The gradient is biased. It is the slope of $`s`$, not of the true expected fee. Its direction is right, since a smaller trade is closer to no trade, but its size depends on $`\kappa`$. A small $`\kappa`$ gives strong signals only for very small trades, and a large one pushes on bigger trades too. So $`\kappa`$ is a training setting, tried over a few values.
+The gradient is biased. It is the slope of $`s`$, not of the true expected fee. Its direction is right, since a smaller trade is closer to no trade, but its size depends on $`\kappa`$. A small $`\kappa`$ gives strong signals only for very small trades, and a large one pushes on bigger trades too. So $`\kappa`$ is a training setting, tried over a few values. Of 0.001 to 0.1 shares, 0.003 trains best ([hedging-results.md, Under a fixed fee the network only ties the best band](hedging-results.md#under-a-fixed-fee-the-network-only-ties-the-best-band)).
 
 The fee widens the band through trading days only. On a day the network trades, the clamp puts $`\delta_k`$ on a band edge, and "shrink $`x_k`$" moves that edge toward yesterday's position, which widens the band. Once the trade is exactly 0, the fee and its gradient disappear. Holding days give no fee gradient, which is fine, because no fee was paid.
 

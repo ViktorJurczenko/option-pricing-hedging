@@ -11,7 +11,7 @@ What is being worked on and what comes next. Finished workstreams move to `.clau
 
 | Workstream | Status | Next step |
 |---|---|---|
-| [Hedging rebuild](#hedging-rebuild) | active | Experiments: fixed fee over κ |
+| [Hedging rebuild](#hedging-rebuild) | active | Experiments: fee retrain with a faster threshold |
 | [Dividend-paying stocks](#dividend-paying-stocks) | backlog | Explain the theory to the user |
 | [Benchmark against fast American-put methods](#benchmark-against-fast-american-put-methods) | backlog | Explain the theory to the user |
 | [Longstaff-Schwartz](#longstaff-schwartz) | backlog | Check the Laguerre basis against the paper |
@@ -64,8 +64,15 @@ The pipeline mirrors the tree surrogate's: generate a dataset, train, test. The 
 - [x] Experiments: boundary input and late holder
 - [x] Experiments: CVaR threshold learning rate
 - [x] Experiments: proportional costs at 100 epochs
-- [ ] Experiments: fixed fee over κ
-  A $0.05 fee on top of 1%, 100 epochs, 4 seeds, `w_lr` = 1e-2, at `κ` = 0.001, 0.003, 0.01, 0.03 and 0.1, to find which `κ` trains best on the validation bank and how often a network gets stuck far from the bands, closer to no hedge. Round 2 stopped after 6 of the 20 runs. The 14 left run into `artifacts/runs/exp_round2`, about 6.5 h. Then write up the results and update the README with every experiment.
+- [x] Experiments: fixed fee over κ
+- [ ] Experiments: fee retrain with a faster threshold
+  Round 2c, `notes/overnight_experiments.ps1`: `κ` = 0.003 at `w_lr` = 1e-1, 4 seeds, 100 epochs, about 1.5 h, each network scored against bands to edge and to delta. It tells whether the network's small lead under a fee is a training limit ([B-043](BUGS.md#b-043-fee-trained-hedging-networks-freeze-with-zero-gradient)) or the clamp's ([`docs/results/hedging-results.md`, Under a fixed fee](../docs/results/hedging-results.md#under-a-fixed-fee-the-network-only-ties-the-best-band)). Then update that section and drop its provisional flag.
+- [ ] Rescore the proportional-cost runs with bands to delta
+  The 1% and 0.1% runs were scored against edge bands only. A rescore of their checkpoints with `--band_target delta` (minutes, no retraining) checks that edge is the stronger target there ([B-044](BUGS.md#b-044-fee-runs-scored-the-network-against-bands-that-trade-to-their-edge-only)).
+- [ ] Decide how `test-hedge` picks the band target
+  Tune the target with the width, or choose it from the costs, so the strongest band is always the one compared ([B-044](BUGS.md#b-044-fee-runs-scored-the-network-against-bands-that-trade-to-their-edge-only)). Discuss with the user before changing the code.
+- [ ] Write up every experiment in the README
+  The README still says the network is not trained on the full banks. Its highlights, status and Deep Hedging section get the measured results, and `docs/RESULTS.md` gets their index entry.
 - [ ] Experiments: SAC on the new P&L (optional)
   SAC retrained once on the new P&L, for one comparison, if time allows.
 - [ ] Per-bucket evaluation (optional)
