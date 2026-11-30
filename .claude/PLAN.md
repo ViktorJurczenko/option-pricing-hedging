@@ -11,7 +11,7 @@ What is being worked on and what comes next. Finished workstreams move to `.clau
 
 | Workstream | Status | Next step |
 |---|---|---|
-| [Hedging rebuild](#hedging-rebuild) | active | Experiments: stable training under a fee |
+| [Hedging rebuild](#hedging-rebuild) | active | Decaying learning rates and gradient clipping |
 | [Dividend-paying stocks](#dividend-paying-stocks) | backlog | Explain the theory to the user |
 | [Benchmark against fast American-put methods](#benchmark-against-fast-american-put-methods) | backlog | Explain the theory to the user |
 | [Longstaff-Schwartz](#longstaff-schwartz) | backlog | Check the Laguerre basis against the paper |
@@ -32,6 +32,8 @@ What is being worked on and what comes next. Finished workstreams move to `.clau
 The pipeline mirrors the tree surrogate's: generate a dataset, train, test. The dataset stores only what does not depend on training choices: paths, contracts, premiums, surrogate delta and gamma, the boundary and `τ`, and the metadata that produced them. Rebalancing frequency, costs (with `κ`), settlement, risk measure and network settings are chosen at train or test time. So one dataset serves many experiments, and a policy can be tested at other costs than it was trained on.
 
 **Layout.** The non-ML parts go in `optionpricing/hedging/` (`risk.py`, `costs.py`, `settlement.py`, `pnl.py`, `baselines.py`, `simulator.py`, `exercise.py`). The network pipeline goes in `optionpricing/ml/hedging/` (`generate_hedge_dataset.py`, `hedge_dataset.py`, `hedge_model.py`, `hedge_training.py`, `hedge_evaluation.py`). SAC and `HedgingEnv` live in `optionpricing/hedging/legacy/` and `optionpricing/ml/hedging/legacy/`, as the LSM-trained surrogate did, and run as `train-hedge-legacy` and `test-hedge-legacy`. `train-hedge` and `test-hedge` are the Deep Hedging commands. The choices and their reasons are recorded in `docs/results/hedging-training.md`.
+
+**Redesign after the fee experiments.** Under a fixed fee, training collapses at a constant learning rate, and the clamp cannot trade back to delta. So the training gets decaying learning rates and optional clipping, and the network gets a third output that sets how far past the edge it rebalances. One overnight round then measures both against the round 2 results.
 
 **Decided defaults.**
 - **Contracts.** `T` from 3 months to 1 year, `σ` from 15% to 30%, `r` from 2% to 6%, `S_0/K` from 0.9 to 1.1. A narrow family first, widened once training works. The ranges are dataset parameters, so widening means generating a new dataset.
@@ -66,14 +68,22 @@ The pipeline mirrors the tree surrogate's: generate a dataset, train, test. The 
 - [x] Experiments: proportional costs at 100 epochs
 - [x] Experiments: fixed fee over κ
 - [x] Experiments: fee retrain with a faster threshold
-- [ ] Experiments: stable training under a fee
-  At `w_lr` = 1e-1 every fee run collapses a few epochs after the threshold reaches its level ([B-045](BUGS.md#b-045-fee-trained-hedging-networks-collapse-once-the-cvar-threshold-reaches-its-level), [`docs/results/hedging-results.md`, A faster threshold](../docs/results/hedging-results.md#a-faster-threshold-trains-fast-then-collapses)). Try gradient clipping, a lower `lr` once `w` has settled, or a `w_lr` schedule, at 40 epochs per run. Then drop the fee section's provisional flag. Decide the variants with the user first.
-- [ ] Rescore the proportional-cost runs with bands to delta
-  The 1% and 0.1% runs were scored against edge bands only. A rescore of their checkpoints with `--band_target delta` (minutes, no retraining) checks that edge is the stronger target there ([B-044](BUGS.md#b-044-fee-runs-scored-the-network-against-bands-that-trade-to-their-edge-only)).
-- [ ] Decide how `test-hedge` picks the band target
-  Tune the target with the width, or choose it from the costs, so the strongest band is always the one compared ([B-044](BUGS.md#b-044-fee-runs-scored-the-network-against-bands-that-trade-to-their-edge-only)). Discuss with the user before changing the code.
+- [ ] Decaying learning rates and gradient clipping
+  At a constant `lr` every fee run collapses a few epochs after the threshold reaches its level ([B-045](BUGS.md#b-045-fee-trained-hedging-networks-collapse-once-the-cvar-threshold-reaches-its-level)). New `HedgeTrainConfig` fields `lr_decay` and `w_lr_decay` decay each rate by a cosine to that fraction of its start, so `w` is fast early (no freeze, [B-043](BUGS.md#b-043-fee-trained-hedging-networks-freeze-with-zero-gradient)) and both are slow late. An optional `grad_clip` caps the network's gradient norm. The history logs the rates per epoch, and the gradient norm per step as each epoch's mean and largest value. The collapse happens within one epoch of 13 steps, so the largest step norm is what tests B-045's hypothesis.
+- [ ] Learned rebalance target
+  The clamp can only trade to the band's edge, while under a fixed fee the best bands trade to delta ([B-044](BUGS.md#b-044-fee-runs-scored-the-network-against-bands-that-trade-to-their-edge-only)). A third output `ρ = 0.9 sigmoid(c)` moves a position that leaves the band to its edge, then a fraction `ρ` of the way on to delta. `ρ` = 0 is today's network. The cap at 0.9 keeps a gradient on the band's edges, which vanishes at `ρ` = 1. A flag `learn_target`, off by default, so old checkpoints load unchanged.
+- [ ] Round 3 overnight experiments
+  Six arms of 4 seeds at 100 epochs, on the round 1 banks, at `κ` = 0.003 without the boundary input. Under a $0.05 fee on top of 1%: the full redesign (schedule and target), the schedule only, the full redesign with clipping, and the target only at round 2c's constant rates. At 1% and 0.1% alone: the full redesign, to check it does not regress. Every network is scored against bands to edge and to delta. The round 2 proportional checkpoints are also rescored with `--band_target delta`, which checks that edge is the stronger target there. Success means no fee run rises more than $0.5 above its best validation loss after epoch 10, and a mean lead over Whalley-Wilmott to delta above round 2c's +0.17.
+- [ ] Analyse round 3
+  Per arm: test CVaR over seeds, the leads with their bootstrap SEs, trades, mean P&L and entropic risk. Stability: best epoch, last and worst epochs against the best, and the gradient norm around any jump. The distribution of `ρ` on trading days, under the fee and without it.
+- [ ] Rewrite `docs/results/hedging-training.md` for the redesign
+  The target output and why `ρ` is capped, with a diagram of the edge, delta and `ρ` targets, and the learning-rate schedule and clipping.
+- [ ] Write up round 3 in `docs/results/hedging-results.md`
+  A new section with the round 3 tables. The fee section's provisional status and the contents table follow its results.
 - [ ] Write up every experiment in the README
   The README still says the network is not trained on the full banks. Its highlights, status and Deep Hedging section get the measured results, and `docs/RESULTS.md` gets their index entry.
+- [ ] Decide how `test-hedge` picks the band target
+  Tune the target with the width, or choose it from the costs, so the strongest band is always the one compared ([B-044](BUGS.md#b-044-fee-runs-scored-the-network-against-bands-that-trade-to-their-edge-only)). Discuss with the user before changing the code.
 - [ ] Experiments: SAC on the new P&L (optional)
   SAC retrained once on the new P&L, for one comparison, if time allows.
 - [ ] Per-bucket evaluation (optional)
