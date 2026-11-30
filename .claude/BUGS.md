@@ -31,6 +31,7 @@ Open and deferred issues first, then newest first.
 
 | ID | Title | Area | Status | Found |
 |---|---|---|---|---|
+| [B-045](#b-045) | Fee-trained hedging networks collapse once the CVaR threshold reaches its level | Hedging and RL | open | 2026-11-30 |
 | [B-044](#b-044) | Fee runs scored the network against bands that trade to their edge only | Hedging and RL | open | 2026-11-27 |
 | [B-043](#b-043) | Fee-trained hedging networks freeze with zero gradient | Hedging and RL | open | 2026-11-27 |
 | [B-042](#b-042) | generate_hedge_dataset crashed at start with WinError 1450 | Hedging and RL | deferred | 2026-11-17 |
@@ -934,6 +935,20 @@ reparameterization".
 
 ## Hedging and RL
 
+<a id="b-045"></a>
+
+### B-045 Fee-trained hedging networks collapse once the CVaR threshold reaches its level
+
+Status: open · Found: 2026-11-30 · Files: `optionpricing/ml/hedging/hedge_training.py`
+
+**Symptom:** in round 2c of `artifacts/runs/exp_round2` (a $0.05 fee on top of 1%, $`\kappa`$ = 0.003, `lr` = 1e-2, `w_lr` = 1e-1, seeds 1-4, 100 epochs), every run reaches its best validation CVaR loss at epoch 17 to 32 (5.68 to 6.38). Then, 1 to 6 epochs after $`w`$ comes down to the network's 95% loss quantile, the run collapses within one epoch. On seed 4, the validation loss goes from 6.40 to 12.67 and then 19.89, the mean validation costs from $2.4 to $10.3, and the epoch's training loss is 70. $`w`$ jumps back to 7-15. Seeds 2 and 3 partly recover, to a validation loss of 8.80 and 7.91, then collapse again. At epoch 100 every run is at 10.94 to 14.00, and seed 3 stays flat at 14.00 for its last 53 epochs. The status lines of `status.txt` report "0 flat epochs" for two of the runs (seeds 1 and 4), so they do not show it. Under proportional costs alone the same `lr` at `w_lr` = 1e-1 or 3e-1 never collapses. There, the worst validation loss after epoch 10 is at most 0.26 above the run's best (`artifacts/runs/exp_round2/analysis/fee_retrain_aggregate.txt`).
+
+**Root cause:** not verified. The likely mechanism: while $`w`$ is too high, only a handful of paths send gradient back ([B-043](#b-043)). At the right level about 5% do, and they are the paths most sensitive to the fee. The fee's straight-through gradient at $`\kappa`$ = 0.003 is steep and biased. The network trains at a constant `lr` of 1e-2 with no gradient clipping. One large step then moves it into a regime of heavy trading, where the tail paths again give little gradient. Logging the gradient norm per step around the collapse would test this.
+
+**Impact:** the round 2c test scores are valid, since each checkpoint is the best validation epoch, saved before the collapse. But each run has only about 5 to 15 good epochs at the right threshold. The mean lead over Whalley-Wilmott trading to delta (+0.17) therefore understates the network, as seed 2's +0.62 ± 0.05 shows. Round 2b's runs never got $`w`$ that low, so training them longer may hit the same collapse.
+
+**Status:** open. The next things to try are gradient clipping, a lower `lr` once $`w`$ has settled, or a fast `w_lr` early and a slow one later, at 40 epochs per run.
+
 <a id="b-044"></a>
 
 ### B-044 Fee runs scored the network against bands that trade to their edge only
@@ -960,7 +975,7 @@ Status: open · Found: 2026-11-27 · Files: `optionpricing/ml/hedging/hedge_trai
 
 **Impact:** the fee networks lose tens of epochs, and in 18 of 20 runs $`w`$ is still falling at 0.10 to 0.14 per epoch at epoch 100. For $`\kappa`$ = 0.003 seed 2 the final $`w`$ is 6.81, against a real 95% loss quantile of 5.40 on the test bank. So the fee results of `docs/results/hedging-results.md` understate the network, and the ranking of $`\kappa`$ is partly luck in the frozen phase.
 
-**Status:** open. Round 2c retrains $`\kappa`$ = 0.003 at `w_lr` = 1e-1, which brought $`w`$ to its level in about 7 epochs at a 1% cost. If it still freezes, the next things to try are resetting $`w`$ to the batch's 95% quantile each epoch, or starting it from the quantile of a trained band instead of the untrained network.
+**Status:** open. Round 2c (2026-11-30) retrained $`\kappa`$ = 0.003 at `w_lr` = 1e-1. $`w`$ reached its level in 10 to 20 epochs, and no run froze at the no-hedge level, apart from one epoch of seed 4. So the faster rate removes the frozen start. But every run then collapsed ([B-045](#b-045)), and the default `W_LR` is still 1e-2. This entry stays open until a fee setting trains stably. If a fast `w_lr` cannot be kept, the alternatives are resetting $`w`$ to the batch's 95% quantile each epoch, or starting it from the quantile of a trained band instead of the untrained network.
 
 <a id="b-042"></a>
 

@@ -11,7 +11,7 @@ What is being worked on and what comes next. Finished workstreams move to `.clau
 
 | Workstream | Status | Next step |
 |---|---|---|
-| [Hedging rebuild](#hedging-rebuild) | active | Experiments: fee retrain with a faster threshold |
+| [Hedging rebuild](#hedging-rebuild) | active | Experiments: stable training under a fee |
 | [Dividend-paying stocks](#dividend-paying-stocks) | backlog | Explain the theory to the user |
 | [Benchmark against fast American-put methods](#benchmark-against-fast-american-put-methods) | backlog | Explain the theory to the user |
 | [Longstaff-Schwartz](#longstaff-schwartz) | backlog | Check the Laguerre basis against the paper |
@@ -65,8 +65,9 @@ The pipeline mirrors the tree surrogate's: generate a dataset, train, test. The 
 - [x] Experiments: CVaR threshold learning rate
 - [x] Experiments: proportional costs at 100 epochs
 - [x] Experiments: fixed fee over κ
-- [ ] Experiments: fee retrain with a faster threshold
-  Round 2c, `notes/overnight_experiments.ps1`: `κ` = 0.003 at `w_lr` = 1e-1, 4 seeds, 100 epochs, about 1.5 h, each network scored against bands to edge and to delta. It tells whether the network's small lead under a fee is a training limit ([B-043](BUGS.md#b-043-fee-trained-hedging-networks-freeze-with-zero-gradient)) or the clamp's ([`docs/results/hedging-results.md`, Under a fixed fee](../docs/results/hedging-results.md#under-a-fixed-fee-the-network-only-ties-the-best-band)). Then update that section and drop its provisional flag.
+- [x] Experiments: fee retrain with a faster threshold
+- [ ] Experiments: stable training under a fee
+  At `w_lr` = 1e-1 every fee run collapses a few epochs after the threshold reaches its level ([B-045](BUGS.md#b-045-fee-trained-hedging-networks-collapse-once-the-cvar-threshold-reaches-its-level), [`docs/results/hedging-results.md`, A faster threshold](../docs/results/hedging-results.md#a-faster-threshold-trains-fast-then-collapses)). Try gradient clipping, a lower `lr` once `w` has settled, or a `w_lr` schedule, at 40 epochs per run. Then drop the fee section's provisional flag. Decide the variants with the user first.
 - [ ] Rescore the proportional-cost runs with bands to delta
   The 1% and 0.1% runs were scored against edge bands only. A rescore of their checkpoints with `--band_target delta` (minutes, no retraining) checks that edge is the stronger target there ([B-044](BUGS.md#b-044-fee-runs-scored-the-network-against-bands-that-trade-to-their-edge-only)).
 - [ ] Decide how `test-hedge` picks the band target
