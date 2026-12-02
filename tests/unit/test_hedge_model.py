@@ -225,6 +225,114 @@ def test_band_rejects_inputs_with_the_wrong_number_of_features():
         model(one_date(), torch.zeros(5, dtype=torch.float64))
 
 
+# BandNetwork with learn_target
+
+
+def logit_of_half_width(h):
+    """The pre-softplus logit whose half-width is `h` shares: softplus(log(expm1(h))) = h."""
+    return math.log(math.expm1(h))
+
+
+def target_network(lower_half=0.05, upper_half=0.07, c=0.0):
+    """A `learn_target` network whose outputs are set by its output bias alone (zero weights), the same for
+    every input: half-widths `lower_half` and `upper_half`, and target logit `c`."""
+    model = make_network(learn_target=True)
+    with torch.no_grad():
+        model.net[-1].bias.copy_(torch.tensor([logit_of_half_width(lower_half), logit_of_half_width(upper_half), c]))
+    return model
+
+
+def test_a_position_that_leaves_the_band_goes_a_fraction_rho_of_the_way_from_the_edge_to_delta():
+    # Delta -0.40, band [-0.45, -0.33], c = 0 so rho = 0.9 * 0.5 = 0.45.
+    model = target_network(c=0.0)
+    position = torch.tensor([-0.52, -0.25, -0.41], dtype=torch.float64)
+    out = model(one_date(n=3, delta=-0.4), position)
+    below = -0.45 + 0.45 * (-0.40 + 0.45)  # from the lower edge, 45% of its 0.05 to delta
+    above = -0.33 + 0.45 * (-0.40 + 0.33)  # from the upper edge, 45% of its 0.07 to delta
+    # float32 network: the half-widths come back to ~1e-7
+    torch.testing.assert_close(out[:2], torch.tensor([below, above], dtype=torch.float64), rtol=0, atol=1e-6)
+    assert out[2] == position[2]  # inside the band: held bit for bit, so no fee on a tiny trade
+
+
+def test_rho_stays_in_zero_to_the_cap_whatever_the_target_logit():
+    x, position = one_date(n=1), torch.zeros(1, dtype=torch.float64)
+    rho = {c: target_network(c=c).target_fraction(x, position).item() for c in (-50.0, 0.0, 50.0)}
+    assert rho[-50.0] == pytest.approx(0.0, abs=1e-12)
+    assert rho[0.0] == pytest.approx(hm.RHO_MAX / 2)
+    assert rho[50.0] == pytest.approx(hm.RHO_MAX)  # sigmoid(50) rounds to 1: the cap, never delta itself
+
+
+def test_the_crossed_edge_still_moves_the_target_by_one_minus_rho_at_the_cap():
+    # The edges learn only through the target, which moves by (1 - rho) times the edge's move. At the cap that is
+    # 0.1, not 0: checked by a central finite difference on the lower logit, against the closed form
+    # d target / d logit = -(1 - rho) * sigmoid(logit) (softplus' = sigmoid).
+    model = target_network(c=50.0)  # rho = RHO_MAX
+    x, position = one_date(n=1, delta=-0.4), torch.tensor([-0.9], dtype=torch.float64)  # below the band
+    bias, eps = model.net[-1].bias, 1e-2
+
+    def out_at(shift):
+        with torch.no_grad():
+            bias[0] += shift
+            value = model(x, position).item()
+            bias[0] -= shift
+        return value
+
+    finite_difference = (out_at(eps) - out_at(-eps)) / (2 * eps)
+    logit = logit_of_half_width(0.05)
+    expected = -(1 - hm.RHO_MAX) * torch.sigmoid(torch.tensor(logit)).item()
+    # float32 outputs: a ~1e-7 error over 2 eps = 2e-2 gives ~1e-5, against a slope of ~5e-3
+    assert finite_difference == pytest.approx(expected, rel=1e-2)
+
+
+def test_only_a_trade_carries_a_gradient_to_the_target_logit():
+    model = target_network()
+    x = one_date(n=2, delta=-0.4)
+    model(x, torch.tensor([-0.41, -0.38], dtype=torch.float64)).sum().backward()  # both inside: held
+    assert model.net[-1].bias.grad[2] == 0
+    model.zero_grad()
+    model(x, torch.tensor([-0.9, -0.38], dtype=torch.float64)).sum().backward()  # the first one trades
+    assert model.net[-1].bias.grad[2] > 0  # a larger rho moves it up toward delta
+
+
+def test_untrained_target_network_trades_almost_to_the_edge():
+    # The target logit starts at TARGET_LOGIT, so rho = 0.9 sigmoid(-5) = 0.006: the plain band to ~0.6% of its
+    # half-width, and so the delta hedge to within it.
+    plain, target = make_network(), make_network(learn_target=True)
+    x, position = one_date(delta=-0.4), torch.tensor([-2.0, -0.4, 0.0, 1.0, -0.41], dtype=torch.float64)
+    rho = target.target_fraction(x, position)
+    torch.testing.assert_close(rho, torch.full((5,), hm.RHO_MAX * torch.sigmoid(torch.tensor(-5.0)).item()).double())
+    edge = plain(x, position)
+    torch.testing.assert_close(target(x, position), edge + rho * (-0.4 - edge))
+
+
+def test_a_plain_network_has_two_outputs_and_a_zero_rho():
+    model = make_network()
+    assert model.net[-1].out_features == 2 and not model.learn_target
+    assert torch.equal(model.target_fraction(one_date(), torch.zeros(5)), torch.zeros(5, dtype=torch.float64))
+
+
+def test_save_and_load_keep_the_target_output(tmp_path):
+    model = target_network(c=1.3)
+    model.save(tmp_path / "p.pth")
+    loaded, _ = hm.BandNetwork.load(tmp_path / "p.pth")
+    x, position = one_date(n=3), torch.tensor([-0.9, 0.0, -0.4], dtype=torch.float64)
+    assert loaded.learn_target
+    torch.testing.assert_close(loaded(x, position), model(x, position), rtol=0, atol=0)
+
+
+def test_a_network_saved_before_learn_target_existed_loads_as_a_plain_band(tmp_path):
+    # Older checkpoints have no learn_target in their hparams: they must load with the two-output layer they hold.
+    model = make_network()
+    model.save(tmp_path / "old.pth")
+    checkpoint = torch.load(tmp_path / "old.pth", weights_only=True)
+    del checkpoint["hparams"]["learn_target"]
+    torch.save(checkpoint, tmp_path / "old.pth")
+    loaded, _ = hm.BandNetwork.load(tmp_path / "old.pth")
+    assert not loaded.learn_target
+    x, position = one_date(), torch.tensor([-2.0, -0.4, 0.0, 1.0, -0.41], dtype=torch.float64)
+    torch.testing.assert_close(loaded(x, position), model(x, position), rtol=0, atol=0)
+
+
 # network_hedger
 
 

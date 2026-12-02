@@ -61,6 +61,12 @@ def add_arguments(parser):
         action="store_true",
         help="Add the distance to the exercise boundary as an 8th input.",
     )
+    group.add_argument(
+        "--learn_target",
+        action="store_true",
+        help="Add a third output rho: a trade goes to the band's edge, then a fraction rho (up to 0.9) of the way "
+        "on to delta. Off, it stops at the edge.",
+    )
     add_settings_arguments(parser, inherit=False)
     group = parser.add_argument_group("optimization")
     group.add_argument("--epochs", default=defaults.epochs, type=int, help="Full passes over the training bank.")
@@ -75,6 +81,24 @@ def add_arguments(parser):
         "--w_lr", default=defaults.w_lr, type=float, help="The CVaR threshold's Adam learning rate (--risk cvar)."
     )
     group.add_argument(
+        "--lr_decay",
+        default=defaults.lr_decay,
+        type=float,
+        help="Fraction of --lr left at the last step, reached by a cosine. 1 keeps it constant.",
+    )
+    group.add_argument(
+        "--w_lr_decay",
+        default=defaults.w_lr_decay,
+        type=float,
+        help="Fraction of --w_lr left at the last step, reached by a cosine. 1 keeps it constant.",
+    )
+    group.add_argument(
+        "--grad_clip",
+        default=defaults.grad_clip,
+        type=float,
+        help="Cap on the norm of the network's gradient at each step. Default: no clipping.",
+    )
+    group.add_argument(
         "--seed", default=defaults.seed, type=int, help="Seeds the weights' initialization and the batch order."
     )
 
@@ -86,7 +110,21 @@ def train_config(args) -> HedgeTrainConfig:
         ValueError: as `HedgeTrainConfig`, `HedgeSettings` and `RiskMeasure`, for an invalid value.
     """
     hedging, risk = resolve_settings(args)
-    names = ("depth", "width", "init_logit", "activation", "boundary_input", "epochs", "batch_size", "lr", "w_lr")
+    names = (
+        "depth",
+        "width",
+        "init_logit",
+        "activation",
+        "learn_target",
+        "boundary_input",
+        "epochs",
+        "batch_size",
+        "lr",
+        "w_lr",
+        "lr_decay",
+        "w_lr_decay",
+        "grad_clip",
+    )
     return HedgeTrainConfig(**{name: getattr(args, name) for name in names}, hedging=hedging, risk=risk, seed=args.seed)
 
 

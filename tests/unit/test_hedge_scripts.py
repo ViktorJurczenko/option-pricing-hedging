@@ -59,6 +59,9 @@ NON_DEFAULT_FLAGS = {
     "batch_size": "64",
     "lr": "0.003",
     "w_lr": "0.1",
+    "lr_decay": "0.5",
+    "w_lr_decay": "0.25",
+    "grad_clip": "2",
     "seed": "7",
 }
 NON_DEFAULT_CONFIG = HedgeTrainConfig(
@@ -66,6 +69,7 @@ NON_DEFAULT_CONFIG = HedgeTrainConfig(
     width=16,
     init_logit=-3.0,
     activation="tanh",
+    learn_target=True,
     boundary_input=True,
     hedging=HedgeSettings(rebalance_every=5, settlement="physical", proportional=0.01, fixed=0.5, kappa=0.02),
     risk=RiskMeasure("entropic", alpha=0.9, lam=2.0),
@@ -73,6 +77,9 @@ NON_DEFAULT_CONFIG = HedgeTrainConfig(
     batch_size=64,
     lr=0.003,
     w_lr=0.1,
+    lr_decay=0.5,
+    w_lr_decay=0.25,
+    grad_clip=2.0,
     seed=7,
 )
 
@@ -86,7 +93,16 @@ def test_train_hedge_has_a_flag_for_every_config_field_that_reaches_the_config()
     for f in fields(HedgeTrainConfig):  # else the comparison below proves nothing for that field
         assert getattr(NON_DEFAULT_CONFIG, f.name) != getattr(HedgeTrainConfig(), f.name), f.name
     argv = [token for name, value in NON_DEFAULT_FLAGS.items() for token in (f"--{name}", value)]
-    argv += ["--boundary_input", "--rebalance_every", "5", "--settlement", "physical", "--proportional", "0.01"]
+    argv += [
+        "--learn_target",
+        "--boundary_input",
+        "--rebalance_every",
+        "5",
+        "--settlement",
+        "physical",
+        "--proportional",
+        "0.01",
+    ]
     argv += ["--fixed", "0.5", "--kappa", "0.02", "--risk", "entropic", "--alpha", "0.9", "--lam", "2"]
     assert train_hedge.train_config(make_parser(train_hedge).parse_args(argv)) == NON_DEFAULT_CONFIG
 

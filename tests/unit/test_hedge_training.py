@@ -11,7 +11,7 @@ from optionpricing.hedging.pnl import HedgeSettings
 from optionpricing.hedging.risk import RiskMeasure
 from optionpricing.ml.hedging.hedge_dataset import HedgeDataset, hedge_bank
 from optionpricing.ml.hedging.hedge_model import BandNetwork, network_hedger
-from optionpricing.ml.hedging.hedge_training import HedgeTrainConfig, train_hedging_model
+from optionpricing.ml.hedging.hedge_training import HedgeTrainConfig, cosine_decay, train_hedging_model
 from tests.helpers import write_hedge_bank, write_put_surrogate
 
 # Small and quick: 8 scenarios of 5 to 12 days, 4 per batch so an epoch has 2 steps. A 1% cost makes the band
@@ -153,6 +153,84 @@ def test_training_refuses_banks_that_share_their_paths(banks):
         train_hedging_model(banks[0], banks[0], config())
 
 
+def test_the_history_logs_each_epochs_rates_on_the_cosine_schedule(banks):
+    # 8 scenarios at 4 per batch: 2 steps per epoch, 6 in the run. Epoch e's last step is step 2e - 1.
+    result = train(banks, lr_decay=0.1, w_lr_decay=0.5)
+    cfg = config()
+    for h in result.history[1:]:
+        last = 2 * h["epoch"] - 1
+        assert h["lr"] == pytest.approx(cfg.lr * cosine_decay(last, 6, 0.1))
+        assert h["w_lr"] == pytest.approx(cfg.w_lr * cosine_decay(last, 6, 0.5))
+    assert result.history[-1]["lr"] == pytest.approx(0.1 * cfg.lr)  # the last step reaches the final fraction
+    assert math.isnan(result.history[0]["lr"]) and math.isnan(result.history[0]["w_lr"])
+
+
+def test_rates_stay_constant_by_default_and_w_lr_is_nan_without_cvar(banks):
+    constant = train(banks)
+    assert all(h["lr"] == QUICK["lr"] for h in constant.history[1:])
+    assert all(h["w_lr"] == config().w_lr for h in constant.history[1:])
+    entropic = train(banks, objective="entropic", epochs=1)
+    assert math.isnan(entropic.history[1]["w_lr"]) and entropic.history[1]["lr"] == QUICK["lr"]
+
+
+def test_the_history_logs_the_gradient_norm_of_each_epoch(banks):
+    result = train(banks)
+    assert math.isnan(result.history[0]["grad_norm_mean"]) and math.isnan(result.history[0]["grad_norm_max"])
+    for h in result.history[1:]:
+        assert 0 < h["grad_norm_mean"] <= h["grad_norm_max"]
+
+
+def test_clipping_caps_the_gradient_the_optimizer_sees(banks):
+    # Adam's step is lr * m / (sqrt(v) + 1e-8). A gradient clipped to a norm of 1e-12 is far below that eps, so
+    # each step moves a weight by at most ~lr * 1e-4 = 1e-6: the band, and so the validation score, barely
+    # changes. Unclipped, Adam moves each weight by ~lr per step and the score moves by ~7e-4 relative in 3 epochs
+    # on these banks. w is frozen in both, so only the network can change the score.
+    clipped = train(banks, grad_clip=1e-12, w_lr=1e-9)
+    free = train(banks, w_lr=1e-9)
+    start = clipped.history[0]["valid_score"]
+    assert all(h["valid_score"] == pytest.approx(start, rel=1e-6) for h in clipped.history)
+    assert any(h["valid_score"] != pytest.approx(start, rel=1e-4) for h in free.history[1:])
+    # the logged norm is the one before clipping
+    assert clipped.history[1]["grad_norm_mean"] > 1e-6
+
+
+def test_learn_target_builds_the_network_with_the_target_output(banks, tmp_path):
+    result = train(banks, checkpoint_path=tmp_path / "policy.pth", learn_target=True, epochs=1)
+    assert result.model.learn_target and result.model.net[-1].out_features == 3
+    loaded, extra = BandNetwork.load(tmp_path / "policy.pth")
+    assert loaded.learn_target and HedgeTrainConfig.from_dict(extra["config"]).learn_target
+
+
+def test_a_config_saved_before_the_new_fields_existed_loads_with_their_defaults():
+    # Older checkpoints store a config without learn_target, the decays or grad_clip: they mean the old training.
+    values = asdict(HedgeTrainConfig(lr=3e-3))
+    for name in ("learn_target", "lr_decay", "w_lr_decay", "grad_clip"):
+        del values[name]
+    assert HedgeTrainConfig.from_dict(values) == HedgeTrainConfig(lr=3e-3)
+
+
+# cosine_decay
+
+
+def test_cosine_decay_runs_from_one_to_its_final_fraction():
+    assert cosine_decay(0, 11, 0.2) == 1.0
+    assert cosine_decay(10, 11, 0.2) == pytest.approx(0.2)
+    assert cosine_decay(5, 11, 0.2) == pytest.approx(0.6)  # halfway, cos = 0: the mean of 1 and 0.2
+    factors = [cosine_decay(step, 11, 0.2) for step in range(11)]
+    assert all(a > b for a, b in zip(factors, factors[1:], strict=False))
+
+
+def test_cosine_decay_of_one_is_constant_and_a_one_step_run_uses_the_full_rate():
+    assert all(cosine_decay(step, 7, 1.0) == 1.0 for step in range(7))
+    assert cosine_decay(0, 1, 0.1) == 1.0
+
+
+@pytest.mark.parametrize(("step", "total_steps"), [(-1, 5), (5, 5), (0, 0)])
+def test_cosine_decay_rejects_a_step_outside_the_run(step, total_steps):
+    with pytest.raises(ValueError, match="step must be in"):
+        cosine_decay(step, total_steps, 0.5)
+
+
 # HedgeTrainConfig.from_dict
 
 
@@ -175,6 +253,12 @@ def test_from_dict_rebuilds_a_config_with_its_nested_settings():
         ({"depth": 0}, "depth must be >= 1"),
         ({"lr": 0.0}, "lr must be positive"),
         ({"w_lr": math.nan}, "w_lr must be positive"),
+        ({"lr_decay": 0.0}, r"lr_decay must be in \(0, 1\]"),  # a rate that ends at 0 would stop training
+        ({"lr_decay": 1.5}, r"lr_decay must be in \(0, 1\]"),  # a rate that grows is not a decay
+        ({"w_lr_decay": math.nan}, r"w_lr_decay must be in \(0, 1\]"),
+        ({"grad_clip": 0.0}, "grad_clip must be None or positive"),
+        ({"grad_clip": -1.0}, "grad_clip must be None or positive"),
+        ({"grad_clip": math.inf}, "grad_clip must be None or positive"),
     ],
 )
 def test_config_rejects_invalid_settings(overrides, match):

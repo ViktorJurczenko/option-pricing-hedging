@@ -11,7 +11,7 @@ What is being worked on and what comes next. Finished workstreams move to `.clau
 
 | Workstream | Status | Next step |
 |---|---|---|
-| [Hedging rebuild](#hedging-rebuild) | active | Decaying learning rates and gradient clipping |
+| [Hedging rebuild](#hedging-rebuild) | active | Round 3 overnight experiments |
 | [Dividend-paying stocks](#dividend-paying-stocks) | backlog | Explain the theory to the user |
 | [Benchmark against fast American-put methods](#benchmark-against-fast-american-put-methods) | backlog | Explain the theory to the user |
 | [Longstaff-Schwartz](#longstaff-schwartz) | backlog | Check the Laguerre basis against the paper |
@@ -68,10 +68,8 @@ The pipeline mirrors the tree surrogate's: generate a dataset, train, test. The 
 - [x] Experiments: proportional costs at 100 epochs
 - [x] Experiments: fixed fee over κ
 - [x] Experiments: fee retrain with a faster threshold
-- [ ] Decaying learning rates and gradient clipping
-  At a constant `lr` every fee run collapses a few epochs after the threshold reaches its level ([B-045](BUGS.md#b-045-fee-trained-hedging-networks-collapse-once-the-cvar-threshold-reaches-its-level)). New `HedgeTrainConfig` fields `lr_decay` and `w_lr_decay` decay each rate by a cosine to that fraction of its start, so `w` is fast early (no freeze, [B-043](BUGS.md#b-043-fee-trained-hedging-networks-freeze-with-zero-gradient)) and both are slow late. An optional `grad_clip` caps the network's gradient norm. The history logs the rates per epoch, and the gradient norm per step as each epoch's mean and largest value. The collapse happens within one epoch of 13 steps, so the largest step norm is what tests B-045's hypothesis.
-- [ ] Learned rebalance target
-  The clamp can only trade to the band's edge, while under a fixed fee the best bands trade to delta ([B-044](BUGS.md#b-044-fee-runs-scored-the-network-against-bands-that-trade-to-their-edge-only)). A third output `ρ = 0.9 sigmoid(c)` moves a position that leaves the band to its edge, then a fraction `ρ` of the way on to delta. `ρ` = 0 is today's network. The cap at 0.9 keeps a gradient on the band's edges, which vanishes at `ρ` = 1. A flag `learn_target`, off by default, so old checkpoints load unchanged.
+- [x] Decaying learning rates and gradient clipping
+- [x] Learned rebalance target
 - [ ] Round 3 overnight experiments
   Six arms of 4 seeds at 100 epochs, on the round 1 banks, at `κ` = 0.003 without the boundary input. Under a $0.05 fee on top of 1%: the full redesign (schedule and target), the schedule only, the full redesign with clipping, and the target only at round 2c's constant rates. At 1% and 0.1% alone: the full redesign, to check it does not regress. Every network is scored against bands to edge and to delta. The round 2 proportional checkpoints are also rescored with `--band_target delta`, which checks that edge is the stronger target there. Success means no fee run rises more than $0.5 above its best validation loss after epoch 10, and a mean lead over Whalley-Wilmott to delta above round 2c's +0.17.
 - [ ] Analyse round 3
