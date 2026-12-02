@@ -138,18 +138,24 @@ Each topic file reads like a short paper on one question:
 
 ## Math in project docs
 
-Formulas and symbols are LaTeX, in GitHub's code-span forms:
+Formulas and symbols are LaTeX in plain `$...$`, and display formulas sit between `$$` lines:
 
-````markdown
-The proportional cost is $`\varepsilon \lvert x \rvert S`$, at $`\varepsilon`$ = 1%.
+```markdown
+The proportional cost is $\varepsilon \lvert x \rvert S$, at $\varepsilon$ = 1%.
 
-```math
+$$
 \large \mathrm{PL} = p_0 + \sum_k \delta_k \big(\tilde S_{k+1} - \tilde S_k\big) - \sum_k \tilde c_k - \tilde Z
+$$
 ```
-````
 
-- **Why code spans.** GitHub applies Markdown's backslash escapes inside plain `$...$` and `$$...$$` before rendering, so `\{`, `\,`, `\;` and `\%` lose their backslash, and `S^*` can open an italic. Inside $`...`$ and a ```` ```math ```` block the LaTeX reaches the renderer untouched. Checked with GitHub's markdown API.
+This form is used because the code-span form (`` $`...`$ `` and ```` ```math ```` blocks) shows its backticks in editors and previews. Its cost is that GitHub runs Markdown inside the math, so some LaTeX breaks. `scripts/check_doc_claims.py` reports each case below, so run it on every doc with math.
+
+- **No `\operatorname`.** GitHub shows it as an error. Write `\mathrm{var}(p)`, `\mathrm{softplus}(b)`.
+- **No backslash before punctuation.** Markdown eats the backslash of `\,`, `\;`, `\!`, `\{`, `\}`, `\|`, `\ ` and `\\`. Write `\thinspace`, `\thickspace`, `\negthinspace`, `\lbrace`, `\rbrace`, `\Vert` and `\space`, and split a multi-line display into one display per line.
+- **No `*` or `~` in math.** `*` can open an italic and two `~` strike through. Write `S^{\ast}` and `\space`.
+- **No `|` in math inside a table**, since it splits the cell. Write `\lvert z \rvert` or `\mid`.
 - **`\large` in display blocks.** GitHub renders display math at text size, small for a formula with sums and fractions. `\large` makes the main formulas read at a glance. Inline math stays at text size, so a sentence keeps its line height.
-- **Values stay outside the math:** $`\sigma`$ = 20%, $`T`$ = 1 year. Units and percentages are text, and the formula holds only symbols.
-- **Dollar amounts stay plain** ($0.21). A `$` followed by a digit does not open math on GitHub, so it can sit next to math in the same sentence.
+- **Values stay outside the math:** $\sigma$ = 20%, $T$ = 1 year. Units and percentages are text, and the formula holds only symbols.
+- **Dollar amounts stay a plain `$`** ($0.21), which reads best in the source. A table cell, a list item and a heading are parsed on their own, so a `$` there only meets the math of the same cell or item.
+- **Except when math follows the amount in the same paragraph.** GitHub pairs each `$` with the next one, before any escape, and a `$` followed by a digit can open math. In `by $0.42 to $0.54, while a larger $\rho$ hurts`, the span runs from `$0.54` to the `$` of `$\rho$`, and the rest of the formula breaks. `\$` and `&#36;` do not prevent it. Write that one amount `<span>$</span>0.54`: it renders as a plain dollar and pairs with nothing. The checker names the amount to wrap.
 - **Code is not math.** A name from the code stays in plain backticks (`init_logit`), so the reader can search for it.

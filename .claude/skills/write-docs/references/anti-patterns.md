@@ -12,6 +12,7 @@ Mistakes seen in this repo's docs. The guides already cover style and planning v
 | A metric that changed meaning | Old BUGS.md "CVaR" values that are VaRs | Define the metric where it is used, and keep it in `references/notation.md` |
 | A tracked file citing `notes/REMINDER.md` | "(REMINDER.md, step 6)" in a code comment | State the fact, or cite a tracked doc (a `.claude/BUGS.md` entry title) |
 | Facts copied from `.claude/CLAUDE.md` | A wrong `moneyness_range` default | Use CLAUDE.md as a pointer, never as proof |
+| Math that renders broken on GitHub | `docs/results/surrogate.md` with `\operatorname{var}`, shown as an error. Hedging pages where `a $0.05 fee on top of 1%, $\kappa$` paired into one math span | Run `.claude/skills/write-docs/scripts/check_doc_claims.py`, which names each case and its fix (`guides/project-md.md`, Math in project docs) |
 | A bare comparison | "P&L std 0.014 against 0.015" | Label both sides, or tabulate |
 | A result without its command and protocol | | The command above the table, the protocol line under it |
 | Agent-context density in a human doc | CLAUDE.md-style paragraphs packing API, history and rationale together | API in docstrings, rationale in REMINDER, history in BUGS.md and PLAN.md |

@@ -114,7 +114,7 @@ The price is then Black-Scholes plus the network's premium, and delta and gamma 
 The loss has two mean squared error (MSE) terms, each divided by its target's variance over the training rows:
 
 $$
-\mathcal{L} = \frac{\mathrm{MSE}(\hat p, p)}{\operatorname{var}(p)} + \lambda_\Delta \frac{\mathrm{MSE}(\partial_m \hat p, \partial_m p)}{\operatorname{var}(\partial_m p)}
+\mathcal{L} = \frac{\mathrm{MSE}(\hat p, p)}{\mathrm{var}(p)} + \lambda_\Delta \frac{\mathrm{MSE}(\partial_m \hat p, \partial_m p)}{\mathrm{var}(\partial_m p)}
 $$
 
 Here $\hat p$ is the network's premium and $p$ the teacher's. $\partial_m p$ is the premium's delta, the American delta minus the European one.
@@ -182,12 +182,12 @@ Price errors in $10^{-4}$ \$, delta errors in $10^{-5}$.
 At width 256, every seed's softplus output stopped learning in its first epoch ([B-036](../../.claude/BUGS.md#b-036-width-256-softplus-surrogate-stopped-learning-in-its-first-epoch)). Before training, the output weights are small, so the network predicts nearly one constant $c$ for every input. For a constant, the premium term of the loss is
 
 $$
-1 + \frac{(c - \bar y)^2}{\operatorname{var}(y)}
+1 + \frac{(c - \bar y)^2}{\mathrm{var}(y)}
 $$
 
-with $\bar y$ the mean premium and $\operatorname{var}(y)$ its variance. PyTorch's default bias starts a softplus output at $c \approx \operatorname{softplus}(0)$ = 0.69, against $\bar y$ = 0.0116. That is a premium term of ~530. Adam's first large steps then push every output into the region where the softplus is flat and its gradient vanishes. At width 256 the outputs were there by step 17 and never came back.
+with $\bar y$ the mean premium and $\mathrm{var}(y)$ its variance. PyTorch's default bias starts a softplus output at $c \approx \mathrm{softplus}(0)$ = 0.69, against $\bar y$ = 0.0116. That is a premium term of ~530. Adam's first large steps then push every output into the region where the softplus is flat and its gradient vanishes. At width 256 the outputs were there by step 17 and never came back.
 
-**The fix.** `initial_model` in `tree_training.py` sets the output bias $b$ so that the network starts at the mean premium, $\operatorname{softplus}(b) = \bar y$, that is $b = \ln(e^{\bar y} - 1)$. The initial premium term is then ~1 at any width and seed. The linear output has no flat region, so it keeps PyTorch's default. Measured on 16384 training rows, then over the first 656 steps (seeds 42 / 43, learning rate $10^{-3}$):
+**The fix.** `initial_model` in `tree_training.py` sets the output bias $b$ so that the network starts at the mean premium, $\mathrm{softplus}(b) = \bar y$, that is $b = \ln(e^{\bar y} - 1)$. The initial premium term is then ~1 at any width and seed. The linear output has no flat region, so it keeps PyTorch's default. Measured on 16384 training rows, then over the first 656 steps (seeds 42 / 43, learning rate $10^{-3}$):
 
 | Configuration | Initial premium term, median of seeds 0-9 | Collapses? | Loss at step 640 |
 |---|---|---|---|
