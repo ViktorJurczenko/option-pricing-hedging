@@ -1,5 +1,5 @@
 """
-The surrogate's seeded ablations (docs/results/surrogate-training.md): each
+The surrogate's seeded ablations (docs/results/surrogate.md): each
 variant is ABLATION_BASE, the TrainConfig they were measured against
 (lambda_delta 1, linear output), with one change (or, in COMBINED, the union
 of such variants' changes), trained once per seed on the tree dataset and
@@ -62,7 +62,7 @@ VARIANTS = {
 }
 # name -> the one-change variants it joins: the winners on different metrics
 # (lambda_delta 0.3 on price, softplus on violations), to check that their
-# gains add up (docs/results/surrogate-training.md); and that pair at width
+# gains add up (docs/results/surrogate.md); and that pair at width
 # 256, to check whether a 4x larger network helps the chosen config
 COMBINED = {
     "lambda_delta_0.3_softplus": ("lambda_delta_0.3", "softplus_output"),
@@ -72,7 +72,7 @@ VARIANTS |= {name: {k: v for part in parts for k, v in VARIANTS[part].items()} f
 # name -> (the variant whose config it trains, the directory next to
 # --dataset_path's that holds its tree_put_dataset.npz): the chosen config
 # on a dataset made another way, each 2^19 rows so only the data differs
-# (docs/results/surrogate-training.md, "Dataset ablations"). Generated with generate_tree_dataset's
+# (docs/results/surrogate.md, "Which puts are kept"). Generated with generate_tree_dataset's
 # --T_min 0.25 and --exercised_keep 0.25.
 DATASET_VARIANTS = {
     "T_from_0.25": ("lambda_delta_0.3_softplus", "T0.25"),
@@ -104,7 +104,7 @@ def run_cost(config: dict) -> int:
     Relative cost rank, so the slowest runs start first and none is left
     running alone at the end: the shape penalty triples a step, a network
     wider than TrainConfig's default costs ~2.5x per step at width 256
-    (docs/results/surrogate-training.md, "Training cost by network width"),
+    (docs/results/surrogate.md, "Width: 128 units"),
     and the L-BFGS finish adds a tail.
 
     Args:
@@ -396,9 +396,7 @@ def make_parser() -> argparse.ArgumentParser:
         REF_STEPS,
     )
 
-    parser = argparse.ArgumentParser(
-        description="Seeded ablations of the tree surrogate (docs/results/surrogate-training.md)."
-    )
+    parser = argparse.ArgumentParser(description="Seeded ablations of the tree surrogate (docs/results/surrogate.md).")
     parser.add_argument("--dataset_path", default="artifacts/data/tree_put_dataset.npz", type=str)
     parser.add_argument(
         "--out_dir",

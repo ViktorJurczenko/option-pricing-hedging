@@ -58,9 +58,9 @@ class TrainConfig:
         every region, for a small drop in violations, and made each step
         ~3x slower than with the delta loss alone (.claude/BUGS.md, B-028), and on the full dataset
         (weight 0.1, 3 seeds) it was worse on price everywhere at ~2.6x the
-        training time (docs/results/surrogate-training.md, "Seeded
-        ablations"). The defaults are the configuration those ablations
-        chose.
+        training time (docs/results/surrogate.md, "The delta weight and
+        what was left out"). The defaults are the configuration those
+        ablations chose.
     seed: seeds the split, the weights' initialization, the batch order and
         the shape points.
 
@@ -75,20 +75,20 @@ class TrainConfig:
     width: int = 128
     activation: str = "silu"  # smooth, so the autograd delta and gamma are meaningful (ReLU's gamma is 0)
     # softplus: the premium is never negative, and the shape violations fall ~10x against a
-    # linear output (docs/results/surrogate-training.md, "Seeded ablations")
+    # linear output (docs/results/surrogate.md, "The network")
     output: str = "softplus"
     split_ratio: float = 0.8  # the same 80/20 train/test split as every dataset class here
     valid_ratio: float = 0.2  # of the training split: ~84k validation rows at 2^19, plenty for a stable score
     batch_size: int = 1024  # the plan's 512-1024: low-noise gradients, few large ops (fast on CPU)
     # the cosine's length, ~25-30 min at 2^19 rows; 400 beat 200 and 800 on price
-    # (docs/results/surrogate-training.md, "Training length")
+    # (docs/results/surrogate.md, "Training length: 400 epochs")
     epochs: int = 400
     lr: float = 1e-3  # Adam's standard start
     lr_min: float = 1e-5  # 100x smaller: steps fine enough to settle at the end (the plan's value)
     patience: int = 20  # counted in the low-rate tail only: the cosine ends a normal run
-    lbfgs_steps: int = 0  # off: 200 steps gained within ~1 seed sd for ~5 more min (Seeded ablations)
+    lbfgs_steps: int = 0  # off: 200 steps gained within ~1 seed sd for ~5 more min (same ablations)
     # both terms normalized by their variance; 0.3 priced best of 0, 0.3, 1 and 3 with no cost to
-    # delta (docs/results/surrogate-training.md, "Seeded ablations")
+    # delta (docs/results/surrogate.md, "The delta weight and what was left out")
     lambda_delta: float = 0.3
     lambda_shape: float = 0.0  # off: hurt every region on the first trial (see above)
     shape_points: int = 1024  # one batch's worth: as many unlabeled points as labeled ones per step
@@ -329,7 +329,7 @@ def evaluate_labeled(model: MLP, rows, scales: LossScales, lambda_delta: float) 
         (premium MSE / its scale) and delta_term (lambda_delta * delta MSE /
         its scale), reported apart because one can improve while the other
         gets worse (an 800-epoch run lowered the loss by trading price for
-        delta accuracy: docs/results/surrogate-training.md), and premium_rmse and delta_rmse (per unit
+        delta accuracy: docs/results/surrogate.md), and premium_rmse and delta_rmse (per unit
         of strike; delta_rmse is computed even when lambda_delta is 0, as a
         diagnostic).
     """
@@ -365,7 +365,7 @@ def initial_model(config: TrainConfig, premium: torch.Tensor) -> MLP:
     term of the loss (MSE / variance) is ~1. PyTorch's default bias (~0)
     predicts softplus(0) = ln 2 = 0.69 per unit of strike against a mean of
     ~0.012, a premium term of ~500 whose overshoot could kill the softplus
-    (.claude/BUGS.md, B-036; docs/results/surrogate-training.md, "Output
+    (.claude/BUGS.md, B-036; docs/results/surrogate.md, "Output
     initialization: start at the mean premium"). The linear output already
     starts at ~1 (its constant ~0 is within half a standard deviation of
     the mean) and keeps PyTorch's default bias.

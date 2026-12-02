@@ -533,8 +533,8 @@ trained correctly but lost their first ~150-180 steps to the near-collapse.
 Rerun with the fix (2026-11-10, seeds 42-46, `artifacts/runs/ablations_b036/`):
 width 256 trains normally and is within 0.6 of the larger seed sd of
 width 128 on every error, and the fix lowers width 128's implied-vol error
-from 0.60 ± 0.03 to 0.44 ± 0.04 bp (`docs/results/surrogate-training.md`,
-"Width: 256 units do not beat 128").
+from 0.60 ± 0.03 to 0.44 ± 0.04 bp (`docs/results/surrogate.md`,
+"Width: 128 units").
 
 **Fix:** `initial_model` in `tree_training.py`, which `train_surrogate`
 now starts from, sets the softplus output layer's bias term to
@@ -542,8 +542,8 @@ log(expm1(mean premium of the trained rows)), so the untrained net
 predicts the mean premium and the initial premium term is ~1. The
 linear output keeps PyTorch's initialization, so its recorded runs
 still reproduce. The derivation, why the bias term rather than a lower
-lr or a warm-up, and the measurements: `docs/results/surrogate-training.md`,
-"Output initialization: start at the mean premium". The width-256
+lr or a warm-up, and the measurements: `docs/results/surrogate.md`,
+"Output initialization". The width-256
 ablation and the 5 width-128 seeds are rerun with the fix in a new
 `--out_dir` (`.claude/PLAN.md`).
 
@@ -552,6 +552,15 @@ and `test_training_starts_the_softplus_output_at_the_trained_rows_mean_premium`
 in `tests/unit/test_tree_training.py`, which fail without the bias
 term (the premium term is then ~500, and the trained bias term is
 PyTorch's random one).
+
+**In the unit tests.** On their 128-row toy dataset, the softplus output
+starts so close to the labels (first validation loss 1.3-4.1, against
+27-200 for the linear output, seeds 0-2) that a test asserting a large
+drop has little to measure. At lr 1e-2, seed 0 even ended above its
+first epoch. So the training-loop tests use the linear output, and
+`test_the_default_softplus_output_trains_below_its_start` checks the
+softplus default against its untrained start instead: at lr 1e-2, its
+best checkpoint reaches 0.11-0.56 of that start on seeds 0-5.
 
 <a id="b-031"></a>
 

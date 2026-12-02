@@ -11,6 +11,14 @@ Entry format:
 **Links:** commits `abc1234`..., BUGS entries, docs/results, README section.
 ```
 
+## Surrogate page rewrite (2026-12-02 -> 2026-12-02, done)
+- Renamed `docs/results/surrogate-training.md` to `docs/results/surrogate.md` and reordered it as dataset (teacher, sampling, test grid), loss, architecture, results, with plain `$...$` LaTeX math, the README's tone and no decisions table, under its former size.
+- Figures were drawn (teacher convergence, the premium, width per seed, an error map, the exercise boundary) and dropped: they did not help the explanations.
+- The unit-test notes on the softplus start moved from the page to [B-036](BUGS.md#b-036-width-256-softplus-surrogate-stopped-learning-in-its-first-epoch), where the test comments now cite them.
+
+**Outcome:** one page that reads as a story, 21.7 kB instead of 24.2 kB.
+**Links:** `docs/results/surrogate.md`.
+
 ## Doc and review skills (2026-11-15 -> 2026-11-16, done)
 - Replaced `optionpricing-docs` by `write-docs`: a router and one guide per kind of doc (style, project md, code docs, theory notes, logs), built from the user's answers to a style questionnaire, with defaults rather than absolute rules.
 - `check_doc_claims.py` checks relative links and their `#Lx-Ly` line ranges.
@@ -27,13 +35,13 @@ Entry format:
 - Not retrained: the shipped `artifacts/checkpoints/put_surrogate.pth` is seed 43 of the width-128 runs of `artifacts/runs/ablations_b036/` (the median seed on implied-vol error); `test-ml --seed 43` reproduces its report except for the timing.
 
 **Outcome:** on 2342 grid puts against BBSR-4000, $0.00045 ± 0.00004 mean error and 0.44 ± 0.04 bp of implied vol over 5 seeds (shipped: $0.00042, 0.43 bp), 6-9 µs per option in batches, 360-510x faster than the teacher.
-**Links:** commits `fcc60f1`..`aeee6d5`, `645ed22`..this one; [B-036](BUGS.md#b-036-width-256-softplus-surrogate-stopped-learning-in-its-first-epoch); `docs/results/surrogate-training.md`; README "MLP surrogate".
+**Links:** commits `fcc60f1`..`aeee6d5`, `645ed22`..this one; [B-036](BUGS.md#b-036-width-256-softplus-surrogate-stopped-learning-in-its-first-epoch); `docs/results/surrogate.md`; README "MLP surrogate".
 
 ## README reorganization (2026-11-05 -> 2026-11-05, done)
 - README rewritten as an overview of the work done, for an academic, resume-facing audience: pitch, Highlights, Methods and references (8 papers), Project status, How it was built, Further reading.
 - Started before the final surrogate model by decision: the surrogate section is a flagged stub (`[!WARNING]` block, `TODO(final model)`), which **Final model and write-up** fills.
 - Hedging split into a stable part (env, action modes, baselines, protocol) and a dated results snapshot, since the agent will keep changing.
-- Detail moved out: the legacy surrogate to `docs/results/legacy-surrogate.md`, the full RL analysis to `docs/results/hedging-rl.md`, the surrogate candidate's results, choices table and T-range rationale to `docs/results/surrogate-training.md`, the reverted LSM fix to BUGS links.
+- Detail moved out: the legacy surrogate to `docs/results/legacy-surrogate.md`, the full RL analysis to `docs/results/hedging-rl.md`, the surrogate candidate's results, choices table and T-range rationale to `docs/results/surrogate.md`, the reverted LSM fix to BUGS links.
 - Every numeric comparison labelled on both sides; the `price` table rerun, the rest marked with its date or "not re-verified".
 
 **Outcome:** README 685 -> ~400 lines, all relative links resolve; review-agent approved.

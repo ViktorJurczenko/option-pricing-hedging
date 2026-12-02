@@ -46,7 +46,7 @@ The pieces every pricer shares.
 | File | Role | Explained in |
 |---|---|---|
 | [binomial_tree.py](../optionpricing/pricing/american/binomial_tree.py) | `BinomialTree`, a Cox-Ross-Rubinstein tree for one option | [README](../README.md#pricing-models-agree-with-each-other) |
-| [batch_binomial_tree.py](../optionpricing/pricing/american/batch_binomial_tree.py) | `price_put_batch` (CRR, BBS, BBSR trees for many puts at once) and `exercise_boundary` | [surrogate-training.md](results/surrogate-training.md) |
+| [batch_binomial_tree.py](../optionpricing/pricing/american/batch_binomial_tree.py) | `price_put_batch` (CRR, BBS, BBSR trees for many puts at once) and `exercise_boundary` | [surrogate.md](results/surrogate.md) |
 | [longstaff_schwartz.py](../optionpricing/pricing/american/longstaff_schwartz.py) | `LongstaffSchwartz`, least-squares Monte-Carlo with its exercise rule, control variate and delta regression | [README](../README.md#lsm-delta-and-gamma-accurate-up-to-expiry) |
 | [basis_functions.py](../optionpricing/pricing/american/basis_functions.py) | the regression bases (simple and Laguerre polynomials) and their derivatives | |
 
@@ -82,12 +82,12 @@ The environment of the SAC hedger. Its P&L has two known bugs ([B-037](../.claud
 | File | Role | Explained in |
 |---|---|---|
 | [chunks.py](../optionpricing/ml/surrogate/chunks.py) | resumable, chunked generation shared by every dataset generator | |
-| [tree/generate_tree_dataset.py](../optionpricing/ml/surrogate/tree/generate_tree_dataset.py) | the tree-labelled put dataset, Sobol-sampled over a fixed domain | [surrogate-training.md](results/surrogate-training.md) |
+| [tree/generate_tree_dataset.py](../optionpricing/ml/surrogate/tree/generate_tree_dataset.py) | the tree-labelled put dataset, Sobol-sampled over a fixed domain | [surrogate.md](results/surrogate.md) |
 | [tree/tree_dataset.py](../optionpricing/ml/surrogate/tree/tree_dataset.py) | `TreePutDataset`, features and targets built at load time | |
-| [tree/tree_model.py](../optionpricing/ml/surrogate/tree/tree_model.py) | `MLP`, the network predicting the early-exercise premium | [surrogate-training.md](results/surrogate-training.md) |
+| [tree/tree_model.py](../optionpricing/ml/surrogate/tree/tree_model.py) | `MLP`, the network predicting the early-exercise premium | [surrogate.md](results/surrogate.md) |
 | [tree/tree_pricer.py](../optionpricing/ml/surrogate/tree/tree_pricer.py) | `PutSurrogate`, price, delta and gamma from the network, with routing outside the domain | |
-| [tree/tree_training.py](../optionpricing/ml/surrogate/tree/tree_training.py) | `train_surrogate`, what `train-ml` runs | [surrogate-training.md](results/surrogate-training.md) |
-| [tree/tree_evaluation.py](../optionpricing/ml/surrogate/tree/tree_evaluation.py) | what `test-ml` reports, against an independent finer tree | [surrogate-training.md](results/surrogate-training.md) |
+| [tree/tree_training.py](../optionpricing/ml/surrogate/tree/tree_training.py) | `train_surrogate`, what `train-ml` runs | [surrogate.md](results/surrogate.md) |
+| [tree/tree_evaluation.py](../optionpricing/ml/surrogate/tree/tree_evaluation.py) | what `test-ml` reports, against an independent finer tree | [surrogate.md](results/surrogate.md) |
 | [legacy/](../optionpricing/ml/surrogate/legacy) | the earlier LSM-trained surrogate: dataset, model, training, evaluation. No CLI command uses it | [legacy-surrogate.md](results/legacy-surrogate.md) |
 
 ## ml/hedging/
@@ -105,7 +105,7 @@ The environment of the SAC hedger. Its P&L has two known bugs ([B-037](../.claud
 
 | File | Role | Explained in |
 |---|---|---|
-| [run_ablations.py](../optionpricing/ml/experiments/run_ablations.py) | the surrogate's seeded ablations, one change per variant | [surrogate-training.md](results/surrogate-training.md) |
+| [run_ablations.py](../optionpricing/ml/experiments/run_ablations.py) | the surrogate's seeded ablations, one change per variant | [surrogate.md](results/surrogate.md) |
 
 ## Commands
 

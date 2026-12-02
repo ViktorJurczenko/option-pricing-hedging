@@ -28,8 +28,7 @@ from tests.helpers import write_tree_dataset
 # starts far from the labels (first validation loss 27-200 on seeds 0-2), so every run has
 # a large drop to measure. The default softplus output starts at the mean premium (first
 # loss 1.3-4.1), and at lr 1e-2 seed 0 rose back above its first epoch on this 128-row
-# dataset (docs/results/surrogate-training.md, "Output initialization"); it is checked
-# against its own start below.
+# dataset (.claude/BUGS.md, B-036); it is checked against its own start below.
 TINY = dict(depth=1, width=8, batch_size=16, epochs=4, seed=0, output="linear", lambda_delta=1.0)
 
 
@@ -79,7 +78,7 @@ def test_train_config_rejects_bad_settings(kwargs):
 
 def test_train_config_defaults_follow_the_plan():
     c = TrainConfig()
-    # the configuration the ablations chose (docs/results/surrogate-training.md), so a plain
+    # the configuration the ablations chose (docs/results/surrogate.md), so a plain
     # train-ml run trains the shipped model's configuration
     assert (c.depth, c.width, c.activation, c.output) == (4, 128, "silu", "softplus")
     assert (c.lr, c.lr_min, c.batch_size, c.epochs) == (1e-3, 1e-5, 1024, 400)
@@ -316,8 +315,8 @@ def test_the_default_softplus_output_trains_below_its_start(tree_file):
     scales = LossScales.fit(train[2], train[3])
     start = evaluate_labeled(initial_model(config, train[2]), valid, scales, config.lambda_delta)["loss"]
     best = evaluate_labeled(res.surrogate.model, valid, scales, config.lambda_delta)["loss"]
-    # seeds 0-5 measured 0.11-0.56 of the start (docs/results/surrogate-training.md, "Output
-    # initialization"); an untrained or unreturned best checkpoint stays at 1
+    # seeds 0-5 measured 0.11-0.56 of the start (.claude/BUGS.md, B-036); an untrained or
+    # unreturned best checkpoint stays at 1
     assert best < 0.7 * start
 
 

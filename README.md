@@ -297,7 +297,7 @@ shipped model's numbers reproduce with `test-ml --seed 43`.
   ([B-027](.claude/BUGS.md#b-027-shape-violation-rate-inflated-by-exercised-points)). `test-ml`
   measures these rates. Training can also penalize the violations, but the
   shipped model is trained without that penalty, which made prices worse in
-  the [ablations](docs/results/surrogate-training.md).
+  the [ablations](docs/results/surrogate.md).
 - **Speed.** Priced in one call, the grid takes 6-9 µs per option, against
   3.1-3.2 ms for the 1000-step tree it learned from. That is 360-510× faster.
 
@@ -318,7 +318,7 @@ shipped model's numbers reproduce with `test-ml --seed 43`.
   or a closed form.
 
 How each choice was tested, with the per-seed results, is in
-[`docs/results/surrogate-training.md`](docs/results/surrogate-training.md).
+[`docs/results/surrogate.md`](docs/results/surrogate.md).
 This surrogate replaced a first version trained on Longstaff-Schwartz
 prices, whose write-up is in
 [`docs/results/legacy-surrogate.md`](docs/results/legacy-surrogate.md).
@@ -531,7 +531,7 @@ result is.
 - [`docs/architecture.md`](docs/architecture.md): the module reference, every
   command's flags, the test layout and design notes.
 - [`docs/results/`](docs/results/): measured results in full, on
-  [surrogate training and ablations](docs/results/surrogate-training.md),
+  [the surrogate's data, loss, network and results](docs/results/surrogate.md),
   [the Deep Hedging design](docs/results/hedging-training.md) and
   [its results](docs/results/hedging-results.md),
   [the legacy SAC hedger](docs/results/hedging-rl.md),

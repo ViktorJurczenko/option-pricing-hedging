@@ -10,7 +10,7 @@ The best existing passage for each kind of doc. Search for the heading, since li
 | Highlights | `README.md`, "Highlights" | Bold finding, then the number. Some bullets carry more numbers than the default of one: trim them when you touch them |
 | Methods table | `README.md`, "Methods and references" | Method, use, paper |
 | Result section | `README.md`, "Pricing models agree with each other" | Command, table, interpretation. Its "Rerun 2026-11-05" sits in the prose: the default puts it in a protocol line under the table |
-| Decisions table | `docs/results/surrogate-training.md`, "The decisions at a glance" | Decision, choice, evidence at the top of a topic file |
+| Contents table | `docs/results/surrogate.md`, "Contents" | One row per section, its decision or finding in the summary, at the top of a topic file |
 
 ## Code docs (`guides/code-docs.md`)
 

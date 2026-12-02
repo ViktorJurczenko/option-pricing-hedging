@@ -52,7 +52,7 @@ python main.py <command> <flags>     # what it prints, ~cost
 
 <One or two short paragraphs, or bullets, on what the table shows and its limits.>
 
-Details: [surrogate-training.md](docs/results/surrogate-training.md).
+Details: [surrogate.md](docs/results/surrogate.md).
 ~~~
 
 - **The command comes right above the table**, so a reader can rerun it.
@@ -85,7 +85,7 @@ One section per topic, in the README's order:
 
 <The takeaway in one or two sentences.>
 
-Full analysis: [surrogate-training.md](results/surrogate-training.md).
+Full analysis: [surrogate.md](results/surrogate.md).
 ```
 
 **Why an index.** A reader sees every result on one page, and each topic file stays focused. Links use `[file name](relative path)`.
@@ -122,7 +122,7 @@ Each topic file reads like a short paper on one question:
 
 | File | Role | Explained in |
 |---|---|---|
-| [tree_pricer.py](../optionpricing/ml/surrogate/tree/tree_pricer.py) | `PutSurrogate`, prices a put from the network | [surrogate-training.md](results/surrogate-training.md) |
+| [tree_pricer.py](../optionpricing/ml/surrogate/tree/tree_pricer.py) | `PutSurrogate`, prices a put from the network | [surrogate.md](results/surrogate.md) |
 ```
 
 - **One line per file.** A row says what the file is for, not its API. Signatures, shapes and defaults live in docstrings, where they are checked against the code.

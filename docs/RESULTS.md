@@ -29,7 +29,7 @@ Protocol: 5 seeds of the final configuration, scored against an independent 4000
 
 The typical error is $0.00045, under a twentieth of a cent. In batches, the surrogate prices at 6-9 µs per option, 360-510× faster than the 1000-step tree it learned from.
 
-Full analysis: [surrogate-training.md](results/surrogate-training.md).
+Full analysis: [surrogate.md](results/surrogate.md).
 
 ## The legacy surrogate
 
