@@ -31,6 +31,7 @@ Open and deferred issues first, then newest first.
 
 | ID | Title | Area | Status | Found |
 |---|---|---|---|---|
+| [B-046](#b-046) | The fee-trained network never learns its target output | Hedging and RL | open | 2026-12-02 |
 | [B-045](#b-045) | Fee-trained hedging networks collapse once the CVaR threshold reaches its level | Hedging and RL | open | 2026-11-30 |
 | [B-044](#b-044) | Fee runs scored the network against bands that trade to their edge only | Hedging and RL | open | 2026-11-27 |
 | [B-043](#b-043) | Fee-trained hedging networks freeze with zero gradient | Hedging and RL | open | 2026-11-27 |
@@ -935,6 +936,20 @@ reparameterization".
 
 ## Hedging and RL
 
+<a id="b-046"></a>
+
+### B-046 The fee-trained network never learns its target output
+
+Status: open · Found: 2026-12-02 · Files: `optionpricing/ml/hedging/hedge_model.py`, `optionpricing/ml/hedging/hedge_training.py`
+
+**Symptom:** in round 3 of `artifacts/runs/exp_round3` (a $0.05 fee on top of 1%, $`\kappa`$ = 0.003, `--learn_target`, seeds 1-4, 80 epochs), the target $`\rho`$ on the trades the networks make has a median of at most 0.001 and never exceeds 0.017. It starts at 0.006, so training pushed it down (`artifacts/runs/exp_round3/analysis/bootstrap_rho.txt`). Yet a larger $`\rho`$ is much better. With the target's bias shifted so every trade goes about 0.8 of the way to delta, and no retraining, the validation CVaR loss falls from 5.735 to 5.193 (seed 1, schedule and target), from 5.654 to 5.217 (seed 4, with clipping) and from 5.698 to 5.280 (seed 2, target only). It falls steadily with $`\rho`$. At the trained weights, autograd's slope of the training loss in that bias is +1.4e-3, −1.1e-4 and −2.4e-4, tiny and once of the wrong sign (`artifacts/runs/exp_round3/analysis/rho_probe.txt`). Under 1% alone, a larger $`\rho`$ hurts (3.623 as trained, 4.148 at about 0.8), as designed.
+
+**Root cause:** not verified. The likely mechanism: a larger $`\rho`$ pays off by making later trades rarer, since the position starts further from the band's edges. Whether a later trade happens is a discrete event with no gradient. The straight-through fee gives a gradient only through the size of a trade that does happen, and only for trades near $`\kappa`$ in size. So the gradient sees the extra proportional cost of a larger trade today, but not the fees it saves later. The band's width may suffer from the same blindness under a fee, since a wider band also saves fees mainly through fewer trades.
+
+**Impact:** the round 3 arms with a target train as the plain clamp, so their results measure the schedule and clipping only. The redesign's target has not been tested in effect.
+
+**Status:** open. The next things to try are a finite-difference check of the training loss against autograd, to confirm the mechanism, then a fixed $`\rho`$ chosen on validation (`.claude/PLAN.md`, Hedging rebuild).
+
 <a id="b-045"></a>
 
 ### B-045 Fee-trained hedging networks collapse once the CVaR threshold reaches its level
@@ -947,7 +962,7 @@ Status: open · Found: 2026-11-30 · Files: `optionpricing/ml/hedging/hedge_trai
 
 **Impact:** the round 2c test scores are valid, since each checkpoint is the best validation epoch, saved before the collapse. But each run has only about 5 to 15 good epochs at the right threshold. The mean lead over Whalley-Wilmott trading to delta (+0.17) therefore understates the network, as seed 2's +0.62 ± 0.05 shows. Round 2b's runs never got $`w`$ that low, so training them longer may hit the same collapse.
 
-**Status:** open. The next things to try are gradient clipping, a lower `lr` once $`w`$ has settled, or a fast `w_lr` early and a slow one later, at 40 epochs per run.
+**Status:** open. Round 3 (`artifacts/runs/exp_round3`) tried a cosine decay of both rates over 80 epochs and a fixed clipping cap. All 16 fee runs still collapse, mostly at epochs 18 to 34, while the cosine still leaves `lr` at 0.0066-0.0095. Clipping only helps the runs recover ([`docs/results/hedging-training.md`, Round 3](../docs/results/hedging-training.md#round-3-neither-change-works-yet)). Next: reproduce one collapse, dissect it step by step, and branch from the state before it to find the lever that prevents it (`.claude/PLAN.md`, Hedging rebuild).
 
 <a id="b-044"></a>
 

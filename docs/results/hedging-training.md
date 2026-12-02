@@ -10,7 +10,7 @@ This page explains the Deep Hedging model built in this project: what it does, h
 
 **Where it comes from.** The project's first hedger was a reinforcement-learning agent, Soft Actor-Critic (SAC). Its environment booked each hedge one day late ([B-037](../../.claude/BUGS.md#b-037-hedgingenv-applies-each-hedge-one-step-late)) and had no cash account ([B-038](../../.claude/BUGS.md#b-038-hedging-pl-has-no-cash-account-so-the-delta-baseline-hedges-the-wrong-liability)). Its exercise dates came from a rule fitted on the same paths it was tested on. Rather than patch it, I rebuilt the hedger on a correct P&L. SAC is kept as `train-hedge-legacy` and `test-hedge-legacy` for one later comparison.
 
-**Status.** Everything on this page is built and runs through the commands above. The network is trained and scored on the full banks, and [hedging-results.md](hedging-results.md) holds the results. The fixed-fee sweep and a retrain with a faster CVaR threshold have run. Training under a fee is not stable yet ([B-045](../../.claude/BUGS.md#b-045-fee-trained-hedging-networks-collapse-once-the-cvar-threshold-reaches-its-level)). The work is planned in [`.claude/PLAN.md`, Hedging rebuild](../../.claude/PLAN.md#hedging-rebuild).
+**Status.** Everything on this page is built and runs through the commands above. The network is trained and scored on the full banks, and [hedging-results.md](hedging-results.md) holds the results. The fixed-fee sweep, a retrain with a faster CVaR threshold and a redesign for the fee ([The redesign under a fixed fee](#the-redesign-under-a-fixed-fee)) have run. Training under a fee is not stable yet ([B-045](../../.claude/BUGS.md#b-045-fee-trained-hedging-networks-collapse-once-the-cvar-threshold-reaches-its-level)), and the redesign's target output stays near its starting value. The work is planned in [`.claude/PLAN.md`, Hedging rebuild](../../.claude/PLAN.md#hedging-rebuild).
 
 **Units.** Positions are in shares per option. Prices and P&L are per option at $`K`$ = 100, in dollars. Costs use a proportional rate $`\varepsilon`$ (1% means 1 cent per dollar traded) and a fixed fee $`f`$ per trade.
 
@@ -26,6 +26,7 @@ Each section below gives one choice: what was chosen, what it implies, and why.
 | [The inputs](#the-inputs) | Seven features of the path and the position, plus an optional distance to the exercise boundary. |
 | [The exercise boundary](#the-exercise-boundary) | The holder exercises at the tree's boundary, one tree per contract, checked once a day. Its errors cost far less than the P&L's noise. |
 | [The fixed fee: straight-through](#the-fixed-fee-straight-through) | The P&L charges the exact fee, and the gradient uses a smooth look-alike. |
+| [The redesign under a fixed fee](#the-redesign-under-a-fixed-fee) | A learned target past the edge, decaying rates and clipping. In round 3 every fee run still collapses and the target is not learned, though a larger one would score about $0.5 better. |
 | [The building blocks](#the-building-blocks) | Risk measures, costs and settlement each live in one file, shared by training and testing. CVaR at 95% is the default. |
 | [The pipeline](#the-pipeline) | Dataset, training and testing are three steps, so one bank serves many experiments. |
 | [How the pieces fit](#how-the-pieces-fit) | The types and functions of the pipeline, as a diagram. |
@@ -254,6 +255,59 @@ The gradient is biased. It is the slope of $`s`$, not of the true expected fee. 
 The fee widens the band through trading days only. On a day the network trades, the clamp puts $`\delta_k`$ on a band edge, and "shrink $`x_k`$" moves that edge toward yesterday's position, which widens the band. Once the trade is exactly 0, the fee and its gradient disappear. Holding days give no fee gradient, which is fine, because no fee was paid.
 
 The reported numbers stay honest. The P&L, the loss value, validation checkpointing and testing all charge the exact fee. A poor $`\kappa`$ can make training less effective, but it can't make the results look better than they are.
+
+## The redesign under a fixed fee
+
+Under a fixed fee the round 2 networks had two weaknesses ([hedging-results.md, Under a fixed fee the network only ties the best band](hedging-results.md#under-a-fixed-fee-the-network-only-ties-the-best-band)). Their training collapsed once the CVaR threshold $`w`$ reached its level ([B-045](../../.claude/BUGS.md#b-045-fee-trained-hedging-networks-collapse-once-the-cvar-threshold-reaches-its-level)). And the clamp can only move a position to the band's edge, while the best analytic bands under a fee trade back to delta ([B-044](../../.claude/BUGS.md#b-044-fee-runs-scored-the-network-against-bands-that-trade-to-their-edge-only)). I added one change to the network and two to the training to address them.
+
+| Change | What it does | Flag |
+|---|---|---|
+| Learned target | A third output $`c_k`$ moves a position that leaves the band past the edge $`e_k`$, a fraction $`\rho_k = 0.9 \operatorname{sigmoid}(c_k)`$ of the way to delta. $`\rho`$ starts at 0.006, so the untrained network trades to the edge. | `--learn_target` |
+| Decaying rates | Each Adam rate falls by a cosine over the run, to the fraction given of its start. | `--lr_decay`, `--w_lr_decay` |
+| Clipping | The norm of the network's gradient is capped at every step. | `--grad_clip` |
+
+```math
+\large \delta_k = e_k + \rho_k \big(\Delta_k - e_k\big), \qquad e_k = \operatorname{clamp}\big(\delta_{k-1},\ \Delta_k + l_k,\ \Delta_k + u_k\big)
+```
+
+**Why $`\rho`$ is capped at 0.9.** The decision to trade has no gradient, so the edges learn only through the point the position is moved to. That point moves by $`1 - \rho`$ times the edge's move. At $`\rho`$ = 1 the band's width would get no gradient at all.
+
+### Round 3: neither change works yet
+
+Round 3 tested the redesign under the round 2c fee setting, a $0.05 fee on top of the 1% cost at $`\kappa`$ = 0.003, and checked that it does not regress under proportional costs alone. Each arm has 4 seeds of 80 epochs. The schedule takes `lr` from 1e-2 to 1e-3 and `w_lr` from 1e-1 to 1e-2. The clipping cap is 5.67, three times the median of the per-epoch mean gradient norms of the first full-redesign run. The lead is the network's test CVaR minus Whalley-Wilmott's, with Whalley-Wilmott trading to delta under the fee and to its edge without it, the stronger target in each case. A positive lead means the network has the better tail.
+
+| Arm | Test CVaR 95% ($) | Lead over Whalley-Wilmott, mean of seeds ($) | Lead, range over seeds ($) | Trades per path | Worst rise above the best validation loss after epoch 10 ($) |
+|---|---|---|---|---|---|
+| Fee: schedule and target | −6.110 | +0.22 | −0.05 to +0.63 | 22.1 | 6.4 to 16.8 |
+| Fee: schedule only | −6.141 | +0.19 | +0.02 to +0.27 | 20.8 | 9.1 to 18.5 |
+| **Fee: schedule, target and clipping** | **−5.948** | **+0.38** | −0.06 to +0.66 | 20.1 | **5.4 to 6.5** |
+| Fee: target only, constant rates | −6.054 | +0.28 | +0.09 to +0.64 | 19.8 | 9.1 to 18.2 |
+| Fee: round 2c, constant rates, no target | −6.163 | +0.17 | −0.05 to +0.62 | 22.6 | |
+| 1% only: schedule and target | −3.655 | +0.96 | +0.96 to +0.96 | 57.7 | 0.12 to 0.26 |
+| 0.1% only: schedule and target | −1.314 | +0.23 | +0.23 to +0.23 | 105.7 | 0.02 to 0.04 |
+
+Under the fee, Whalley-Wilmott trading to delta scores −6.330 with 7.6 trades per path. Each seed's lead has a paired bootstrap SE of 0.05 to 0.06 under the fee and 0.01 to 0.03 without it. The round 2 proportional networks, rescored against bands that trade to delta, confirm that edge is the stronger target there. The bands score −4.729 to edge and −5.733 to delta for the fixed band at 1%, and −1.549 to edge and −1.664 to delta at 0.1%.
+
+**Source.** `artifacts/runs/exp_round3/report/*.json`, the training histories in `artifacts/runs/exp_round3/hist/` and the status lines of `artifacts/runs/exp_round3/status.txt`. The SEs and the values of $`\rho`$ are in `artifacts/runs/exp_round3/analysis/bootstrap_rho.txt` (about 10 min), and the probe below in `artifacts/runs/exp_round3/analysis/rho_probe.txt` (about 5 min). Both scripts sit next to their outputs and run from the project root.
+
+**What the table shows.**
+- **Every fee run still collapses.** All 16 rise more than $0.5 above their best validation loss after epoch 10, so the stability goal fails. Most collapses come at epochs 18 to 34, a few epochs after $`w`$ reaches its level, as in round 2c. By then the cosine has only taken `lr` down to 0.0066-0.0095, so the schedule barely acts before the collapse. Two runs end frozen at the no-hedge level, with a zero gradient, as in [B-043](../../.claude/BUGS.md#b-043-fee-trained-hedging-networks-freeze-with-zero-gradient).
+- **Clipping helps the network recover, not avoid the collapse.** Its worst rises are the smallest, two of its seeds find their best epoch after a first collapse (epochs 42 and 48), and its mean best validation loss is the lowest, 5.925 against 6.05 to 6.13 for the other fee arms.
+- **The lead criterion passes on paper only.** Every fee arm's mean lead is above round 2c's +0.17, but the seeds of one arm spread over about $0.3, more than the gaps between arms. Only the clipping arm stands out, and 4 seeds cannot settle it.
+- **Proportional costs do not regress.** Both costs match round 2 to within a cent, and the four seeds agree to $0.002.
+
+**The target is not learned.** On the trades the fee networks make, $`\rho`$ has a median of at most 0.001 and never exceeds 0.017. Training pushed it below its starting 0.006. Yet a larger $`\rho`$ is clearly better. The probe below takes three trained fee networks, shifts the target's bias so every trade goes about $`\rho`$ of the way to delta, and scores the exact validation CVaR loss, with no retraining.
+
+| Network | Validation CVaR loss as trained ($) | At $`\rho`$ ≈ 0.2 ($) | At $`\rho`$ ≈ 0.5 ($) | At $`\rho`$ ≈ 0.8 ($) | Trades per path, as trained and at 0.8 | Training-loss slope in the target's bias, by autograd |
+|---|---|---|---|---|---|---|
+| Fee, schedule and target, seed 1 | 5.735 | 5.658 | 5.518 | **5.193** | 19.8, 12.3 | +1.4 × 10⁻³ |
+| Fee, with clipping, seed 4 | 5.654 | 5.563 | 5.436 | **5.217** | 18.7, 11.6 | −1.1 × 10⁻⁴ |
+| Fee, target only, seed 2 | 5.698 | 5.613 | 5.508 | **5.280** | 15.2, 9.5 | −2.4 × 10⁻⁴ |
+| 1% only, seed 1 | **3.623** | 3.667 | 3.799 | 4.148 | 58.9, 43.5 | +2.7 × 10⁻⁵ |
+
+Under the fee, moving $`\rho`$ from its trained value to about 0.8 lowers the validation loss by $0.42 to $0.54, while the slope autograd reports in that direction is tiny or of the wrong sign. Under 1% alone a larger $`\rho`$ hurts, as the design expects.
+
+**Why the gradient misses it.** This is a hypothesis, consistent with the probe but not yet verified. A larger $`\rho`$ pays off by making later trades rarer, since the position starts further from the edges. Whether a later trade happens is a discrete event. The straight-through fee gives a gradient only through the size of a trade that does happen, and only for trades near $`\kappa`$ in size ([What it implies](#what-it-implies)). So the gradient sees the extra proportional cost of a larger trade today, but not the fees it saves later.
 
 ## The building blocks
 

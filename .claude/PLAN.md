@@ -11,7 +11,7 @@ What is being worked on and what comes next. Finished workstreams move to `.clau
 
 | Workstream | Status | Next step |
 |---|---|---|
-| [Hedging rebuild](#hedging-rebuild) | active | Round 3 overnight experiments |
+| [Hedging rebuild](#hedging-rebuild) | active | Verify why the target is not learned |
 | [Dividend-paying stocks](#dividend-paying-stocks) | backlog | Explain the theory to the user |
 | [Benchmark against fast American-put methods](#benchmark-against-fast-american-put-methods) | backlog | Explain the theory to the user |
 | [Longstaff-Schwartz](#longstaff-schwartz) | backlog | Check the Laguerre basis against the paper |
@@ -70,10 +70,22 @@ The pipeline mirrors the tree surrogate's: generate a dataset, train, test. The 
 - [x] Experiments: fee retrain with a faster threshold
 - [x] Decaying learning rates and gradient clipping
 - [x] Learned rebalance target
-- [ ] Round 3 overnight experiments
-  Six arms of 4 seeds at 100 epochs, on the round 1 banks, at `κ` = 0.003 without the boundary input. Under a $0.05 fee on top of 1%: the full redesign (schedule and target), the schedule only, the full redesign with clipping, and the target only at round 2c's constant rates. At 1% and 0.1% alone: the full redesign, to check it does not regress. Every network is scored against bands to edge and to delta. The round 2 proportional checkpoints are also rescored with `--band_target delta`, which checks that edge is the stronger target there. Success means no fee run rises more than $0.5 above its best validation loss after epoch 10, and a mean lead over Whalley-Wilmott to delta above round 2c's +0.17.
-- [ ] Analyse round 3
-  Per arm: test CVaR over seeds, the leads with their bootstrap SEs, trades, mean P&L and entropic risk. Stability: best epoch, last and worst epochs against the best, and the gradient norm around any jump. The distribution of `ρ` on trading days, under the fee and without it.
+- [x] Round 3 overnight experiments
+- [x] Analyse round 3
+- [ ] Verify why the target is not learned
+  On the round 3 fee checkpoints, compare autograd's slope of the training loss in the target's bias with a finite-difference slope on the same paths and `w`, with and without the fee in the gradient. Confirms or refutes the mechanism of [B-046](BUGS.md#b-046-the-fee-trained-network-never-learns-its-target-output). Also start `ρ` near 0.5 under the fee and check whether training drags it down.
+- [ ] Fixed target `ρ` as a setting
+  A `--target_rho` flag that fixes `ρ` instead of learning it, chosen from 0.5, 0.8 and 0.9 on validation, and the band retrained with it. Forcing `ρ` ≈ 0.8 on trained fee networks already lowers their validation CVaR loss by $0.42-0.54 ([`docs/results/hedging-training.md`, Round 3](../docs/results/hedging-training.md#round-3-neither-change-works-yet)). Discuss with the user before changing the code.
+- [ ] Reproduce and dissect one fee collapse
+  Rerun fee seed 1 of round 3 and save its state after every epoch until the collapse at epoch 25. Log the collapse epoch step by step: loss, gradient norm, paths above `w`, the fee's share of the gradient, which outputs move and Adam's update size. Tests the mechanism of [B-045](BUGS.md#b-045-fee-trained-hedging-networks-collapse-once-the-cvar-threshold-reaches-its-level).
+- [ ] Find the lever that prevents the collapse
+  Branch from the state before the collapse for 20 epochs each: `lr` x1, x0.3 and x0.1, clipping at a running median, `κ` = 0.01, and `w` frozen. The cosine over 80 epochs still left `lr` at 0.0066-0.0095 when the runs collapsed, so the schedule was never really tested.
+- [ ] Stable fee training
+  Build the lever the branches pick, for example a rate drop once `w` has settled, a short cosine or adaptive clipping, with tests.
+- [ ] Learned target with a gradient (optional)
+  A soft trade decision in training (a sigmoid of the distance outside the band, annealed to hard) or a score-function estimator, so the gradient sees the fees a target saves later. Only if the fixed target suggests `ρ` should vary by contract.
+- [ ] Round 4 experiments
+  The fixed target with the stable training, 4 seeds of 50 epochs, under the fee and at 1% and 0.1% alone. Success means no fee run rises more than $0.5 above its best validation loss after epoch 10, and a mean lead over Whalley-Wilmott to delta clearly above round 3's.
 - [ ] Rewrite `docs/results/hedging-training.md` for the redesign
   The target output and why `ρ` is capped, with a diagram of the edge, delta and `ρ` targets, and the learning-rate schedule and clipping.
 - [ ] Write up round 3 in `docs/results/hedging-results.md`
