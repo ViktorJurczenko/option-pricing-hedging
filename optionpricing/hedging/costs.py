@@ -4,6 +4,10 @@ The P&L charges every trade through `transaction_cost`, so training, evaluation 
 same costs. The fixed fee `f * 1[x != 0]` has no gradient (the indicator is flat everywhere except at 0), so
 it is straight-through: the forward pass charges the exact fee and the backward pass uses the slope of the
 smooth look-alike `s(x) = 1 - exp(-|x| / kappa)`. The cost is exact and only its gradient is approximated.
+
+A band that trades through a gate (`trades.py`) passes its own trade indicator instead. The whole cost is then
+`indicator * (proportional * |trade| * spot + fixed)`, so its gradient comes from the gate and `kappa` plays no
+part.
 """
 
 import math
@@ -17,7 +21,9 @@ def _check_rate(name: str, value: float) -> None:
         raise ValueError(f"{name} must be finite and >= 0, got {value}")
 
 
-def transaction_cost(trade, spot, proportional: float = 0.0, fixed: float = 0.0, kappa: float | None = None):
+def transaction_cost(
+    trade, spot, proportional: float = 0.0, fixed: float = 0.0, kappa: float | None = None, indicator=None
+):
     """Cost of trading `trade` shares at price `spot`, `proportional * |trade| * spot + fixed * 1[trade != 0]`.
 
     Elementwise, with `trade` and `spot` broadcast together, so one call prices a whole batch of trades. The
@@ -31,7 +37,11 @@ def transaction_cost(trade, spot, proportional: float = 0.0, fixed: float = 0.0,
         proportional: cost per dollar traded, >= 0 (0.01 is 1 cent per dollar).
         fixed: fee per non-zero trade, in dollars, >= 0.
         kappa: width in shares of the fee's smooth look-alike, > 0. Needed when `fixed > 0` and `trade`
-            requires a gradient. Without a gradient (evaluation), it can be left out.
+            requires a gradient. Without a gradient (evaluation), it can be left out. Unused with `indicator`.
+        indicator: whether the trade is made, 0 or 1 in the forward pass, broadcastable with `trade` (a gate's
+            `Trade.indicator`). Given, `trade` is the trade made if it is 1, and the cost is
+            `indicator * (proportional * |trade| * spot + fixed)`, differentiable in `indicator` too. None
+            charges every non-zero `trade`.
 
     Returns:
         A tensor of costs (>= 0), the broadcast shape of `trade` and `spot`, differentiable in both.
@@ -51,6 +61,8 @@ def transaction_cost(trade, spot, proportional: float = 0.0, fixed: float = 0.0,
     spot = torch.as_tensor(spot, dtype=trade.dtype, device=trade.device)
 
     cost = proportional * trade.abs() * spot
+    if indicator is not None:
+        return torch.as_tensor(indicator, dtype=trade.dtype, device=trade.device) * (cost + fixed)
     if fixed == 0:
         return cost
     hard = (trade != 0).to(trade.dtype)  # the exact indicator, no gradient

@@ -16,7 +16,8 @@ it twice and both copies shared the bugs (.claude/BUGS.md, B-037 and B-038).
 A policy is any callable `policy(inputs, position) -> new_position`. `inputs` is the
 `(nb_scenarios, nb_features)` slice of the caller's features at the hedge date, and `position` the
 `(nb_scenarios,)` shares held before the trade. What the features are is the caller's choice. This function
-only slices them, so a network, a delta hedge and no hedge all fit.
+only slices them, so a network, a delta hedge and no hedge all fit. A policy may also return a `trades.Trade`,
+whose indicator then carries the cost's gradient (`trades.py`).
 """
 
 import numbers
@@ -28,10 +29,11 @@ import torch
 from optionpricing.hedging.costs import transaction_cost
 from optionpricing.hedging.settlement import cash_settlement, physical_settlement
 from optionpricing.hedging.simulator import DAYS_PER_YEAR
+from optionpricing.hedging.trades import Trade
 
 SETTLEMENTS = {"cash": cash_settlement, "physical": physical_settlement}
 
-Policy = Callable[[torch.Tensor, torch.Tensor], torch.Tensor]
+Policy = Callable[[torch.Tensor, torch.Tensor], torch.Tensor | Trade]
 
 
 def _check_rebalance_every(rebalance_every) -> int:
@@ -140,7 +142,9 @@ def hedge_pnl(
 
     Args:
         policy: `policy(inputs, position) -> position`, see the module docstring. It must return a tensor of
-            shape `(nb_scenarios,)`.
+            shape `(nb_scenarios,)`, or a `Trade` of such tensors. For a `Trade`, each trade's cost is
+            `transaction_cost` with the trade's indicator, so its gradient comes from the gate. The P&L is the
+            same either way.
         inputs: the policy's features, shape `(nb_scenarios, nb_features, n_days)`, time last as `spot`. Built
             by the caller.
         spot: share prices, shape `(nb_scenarios, n_days)`, positive up to each scenario's `τ`. Later days may
@@ -207,11 +211,20 @@ def hedge_pnl(
         alive = d < tau
         features = torch.where(alive[:, None], inputs[:, :, d], torch.zeros((), dtype=dtype, device=device))
         proposed = policy(features, position)
+        trade = proposed if isinstance(proposed, Trade) else None
+        if trade is not None:
+            proposed = trade.position
         if not isinstance(proposed, torch.Tensor) or proposed.shape != (nb_scenarios,):
             got = tuple(proposed.shape) if isinstance(proposed, torch.Tensor) else type(proposed).__name__
             raise ValueError(f"policy must return a tensor of shape ({nb_scenarios},), got {got}")
         new = torch.where(alive, proposed.to(dtype), position)  # an ended scenario keeps its position
-        trade_cost = transaction_cost(new - position, frozen[:, d], proportional, fixed, kappa)
+        if trade is None:
+            trade_cost = transaction_cost(new - position, frozen[:, d], proportional, fixed, kappa)
+        else:
+            if trade.planned.shape != (nb_scenarios,) or trade.indicator.shape != (nb_scenarios,):
+                raise ValueError(f"a Trade's fields must all have shape ({nb_scenarios},)")
+            made = torch.where(alive, trade.indicator.to(dtype), torch.zeros((), dtype=dtype, device=device))
+            trade_cost = transaction_cost(trade.planned.to(dtype), frozen[:, d], proportional, fixed, kappa, made)
         costs = costs + discount[:, d] * trade_cost
         # The position chosen on day d earns from d to the next hedge date, or to τ if that comes first.
         nxt = min(d + rebalance_every, n_days - 1)

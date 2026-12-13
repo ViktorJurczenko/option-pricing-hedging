@@ -201,10 +201,32 @@ def test_learn_target_builds_the_network_with_the_target_output(banks, tmp_path)
     assert loaded.learn_target and HedgeTrainConfig.from_dict(extra["config"]).learn_target
 
 
+def test_the_gate_width_follows_its_cosine_and_reaches_the_checkpointed_network(banks, tmp_path):
+    # 2 steps per epoch, 6 in the run: the width is set at the start of each step, so epoch e ends at step 2e - 1
+    result = train(
+        banks, tmp_path / "policy.pth", proportional=0.0, learn_target=True, gate_width=0.02, gate_decay=0.25
+    )
+    assert result.history[0]["gate_width"] == 0.02  # the network is built with the starting width
+    for h in result.history[1:]:
+        assert h["gate_width"] == pytest.approx(0.02 * cosine_decay(2 * h["epoch"] - 1, 6, 0.25))
+    assert result.history[-1]["gate_width"] == pytest.approx(0.005)
+    assert math.isnan(train(banks, epochs=1).history[1]["gate_width"])  # no gate, no width
+
+
+def test_the_configs_cap_and_starting_rho_build_the_network(banks):
+    model = train(banks, learn_target=True, rho_max=1.0, init_rho=0.5, epochs=1, lr=1e-9, w_lr=1e-9).model
+    assert model.rho_max == 1.0
+    # lr of 1e-9: the trained network keeps its starting rho, 0.5 for every input
+    x = torch.zeros(3, model.n_features, dtype=torch.float64)
+    rho = model.target_fraction(x, torch.zeros(3, dtype=torch.float64))
+    torch.testing.assert_close(rho, torch.full((3,), 0.5, dtype=torch.float64), rtol=1e-5, atol=0)
+
+
 def test_a_config_saved_before_the_new_fields_existed_loads_with_their_defaults():
     # Older checkpoints store a config without learn_target, the decays or grad_clip: they mean the old training.
     values = asdict(HedgeTrainConfig(lr=3e-3))
-    for name in ("learn_target", "lr_decay", "w_lr_decay", "grad_clip"):
+    del values["gate_decay"]
+    for name in ("learn_target", "lr_decay", "w_lr_decay", "grad_clip", "rho_max", "init_rho", "gate_width"):
         del values[name]
     assert HedgeTrainConfig.from_dict(values) == HedgeTrainConfig(lr=3e-3)
 
@@ -259,6 +281,13 @@ def test_from_dict_rebuilds_a_config_with_its_nested_settings():
         ({"grad_clip": 0.0}, "grad_clip must be None or positive"),
         ({"grad_clip": -1.0}, "grad_clip must be None or positive"),
         ({"grad_clip": math.inf}, "grad_clip must be None or positive"),
+        ({"gate_width": 0.0}, "gate_width must be None or positive"),
+        ({"gate_width": math.nan}, "gate_width must be None or positive"),
+        ({"gate_decay": 0.0}, r"gate_decay must be in \(0, 1\]"),
+        ({"rho_max": 0.0}, r"rho_max must be in \(0, 1\]"),
+        ({"rho_max": 1.1}, r"rho_max must be in \(0, 1\]"),
+        ({"init_rho": 0.9}, "init_rho must be None or in"),  # the default cap is out of reach of a sigmoid
+        ({"rho_max": 1.0, "init_rho": 1.0}, "init_rho must be None or in"),
     ],
 )
 def test_config_rejects_invalid_settings(overrides, match):

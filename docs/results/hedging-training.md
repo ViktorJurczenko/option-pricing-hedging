@@ -27,6 +27,7 @@ Each section below gives one choice: what was chosen, what it implies, and why.
 | [The exercise boundary](#the-exercise-boundary) | The holder exercises at the tree's boundary, one tree per contract, checked once a day. Its errors cost far less than the P&L's noise. |
 | [The fixed fee: straight-through](#the-fixed-fee-straight-through) | The P&L charges the exact fee, and the gradient uses a smooth look-alike. |
 | [The redesign under a fixed fee](#the-redesign-under-a-fixed-fee) | A learned target past the edge, decaying rates and clipping. In round 3 every fee run still collapses and the target is not learned, though a larger one would score about $0.5 better. |
+| [The gate on the trade decision (draft)](#the-gate-on-the-trade-decision-draft) | Why the gradient misses fees saved later, checked by finite differences, and the straight-through gate that fixes it. Draft. |
 | [The building blocks](#the-building-blocks) | Risk measures, costs and settlement each live in one file, shared by training and testing. CVaR at 95% is the default. |
 | [The pipeline](#the-pipeline) | Dataset, training and testing are three steps, so one bank serves many experiments. |
 | [How the pieces fit](#how-the-pieces-fit) | The types and functions of the pipeline, as a diagram. |
@@ -307,7 +308,91 @@ Under the fee, Whalley-Wilmott trading to delta scores −6.330 with 7.6 trades 
 
 Under the fee, moving $\rho$ from its trained value to about 0.8 lowers the validation loss by $0.42 to <span>$</span>0.54, while the slope autograd reports in that direction is tiny or of the wrong sign. Under 1% alone a larger $\rho$ hurts, as the design expects.
 
-**Why the gradient misses it.** This is a hypothesis, consistent with the probe but not yet verified. A larger $\rho$ pays off by making later trades rarer, since the position starts further from the edges. Whether a later trade happens is a discrete event. The straight-through fee gives a gradient only through the size of a trade that does happen, and only for trades near $\kappa$ in size ([What it implies](#what-it-implies)). So the gradient sees the extra proportional cost of a larger trade today, but not the fees it saves later.
+**Why the gradient misses it.** Verified by the finite-difference check in [The gate on the trade decision](#the-gate-on-the-trade-decision-draft). A larger $\rho$ pays off by making later trades rarer, since the position starts further from the edges. Whether a later trade happens is a discrete event. The straight-through fee gives a gradient only through the size of a trade that does happen, and only for trades near $\kappa$ in size ([What it implies](#what-it-implies)). So the gradient sees the extra proportional cost of a larger trade today, but not the fees it saves later.
+
+## The gate on the trade decision (draft)
+
+> **Draft.** Information first, wording later: this section is rewritten with the rest of the hedging docs once the model is done ([`.claude/PLAN.md`, Hedging rebuild](../../.claude/PLAN.md#hedging-rebuild)).
+
+### The check: autograd misses the fees saved later
+
+`artifacts/runs/exp_round3/analysis/rho_gradcheck.py` (about 15 min, output in `artifacts/runs/exp_round3/analysis/rho_gradcheck.txt`) takes round 3 networks and compares three slopes of the training loss `cvar_loss(pnl, w)` in the target logit's bias, on the 10,000 validation paths with the network's trained `w`:
+- autograd, with the straight-through fee as trained;
+- autograd with the fee removed from the gradient (the fee still in the forward P&L);
+- a central finite difference of the exact loss on the same paths and the same `w`, at steps $h$ = 0.05, 0.2 and 0.5 in the bias, with the fee and with the fee removed from the P&L ($f$ = 0).
+
+Slopes in units of 10⁻³ per unit of bias. Negative means a larger $\rho$ lowers the loss. "Trained" is the trained bias ($\rho$ ≈ 0.005), "0.5" the bias that gives $\rho$ = 0.5 on every trade.
+
+| Network, point | Autograd, straight-through fee | Autograd, fee not in the gradient | Finite difference with the fee, h = 0.05 / 0.2 / 0.5 | Finite difference, fee removed from the P&L |
+|---|--:|--:|---|---|
+| Fee, schedule and target, seed 1, trained | +1.35 | −3.64 | −3.7 / −4.4 / −5.5 | −0.01 to −0.06 |
+| Fee, with clipping, seed 4, trained | −0.11 | −0.24 | −1.2 / −3.2 / −4.4 | −0.04 to −0.06 |
+| Fee, target only, seed 2, trained | −0.24 | −0.42 | −2.4 / −4.1 / −4.9 | about −0.1 |
+| Fee, schedule and target, seed 1, at 0.5 | −230 | −277 | −81 / −94 / −106 | −5 to −7 |
+| Fee, with clipping, seed 4, at 0.5 | +7.2 | +2.5 | −136 / −104 / −93 | −0.9 to +7.7 |
+| Fee, target only, seed 2, at 0.5 | −10.9 | −15.4 | −117 / −92 / −77 | −7 to −21 |
+| 1% only, seed 1, trained | +0.027 | +0.027 | −0.007 / +0.064 / +0.053 | same as with |
+| 1% only, seed 1, at 0.5 | +221 | +221 | +234 / +193 / +179 | same as with |
+
+What it shows:
+- **Under the fee the true slope is clearly negative, and it is all fee.** With the fee removed from the P&L, the finite difference at the trained point is about 0.
+- **Autograd is wrong under the fee.** It is 5 to 20 times too small, of the wrong sign (seed 1 trained, seed 4 at 0.5), or, once, too large (seed 1 at 0.5). On seed 1 the straight-through fee term alone pushes the wrong way: without it autograd says −3.6, with it +1.35. It sees a larger $\rho$ as a larger trade today, and "shrink the trade" is all the fee's straight-through gradient can say.
+- **Without the fee autograd matches the finite difference** (1% only, +221 against +179 to +234). The pathwise gradient is fine, and the hard trade decision is what breaks it under a fee.
+- **The batch loss is smooth.** It varies smoothly with $\rho$, and the three step sizes agree to within a factor of about 1.5, so a finite-difference fallback for a scalar $\rho$ is viable.
+
+This confirms the mechanism of [B-046](../../.claude/BUGS.md#b-046-the-fee-trained-network-never-learns-its-target-output).
+
+### The gate
+
+Backpropagation already goes through the whole path, so the chain from $\rho_k$ to a fee three dates later exists. It is cut at one place, the decision to trade. Write the signed distance outside the band
+
+$$
+\large d_k = \max\big(\Delta_k + l_k - \delta_{k-1},\space \delta_{k-1} - \Delta_k - u_k\big)
+$$
+
+positive outside the band, at most 0 inside. The decision is $g_k = \mathbb{1}[d_k > 0]$. The gate makes it straight-through, as the fee is: forward the exact step, backward the slope of $\mathrm{sigmoid}(d_k / \eta)$, with $\eta$ a width in shares. The position and the cost are written as those of "trade with probability $g_k$", to a target $\tau_k$ (the edge, then $\rho_k$ of the way to delta):
+
+$$
+\large \delta_k = \delta_{k-1} + g_k \big(\tau_k - \delta_{k-1}\big), \qquad c_k = g_k \big(\varepsilon \lvert \tau_k - \delta_{k-1} \rvert S_k + f\big)
+$$
+
+Forward both equal the hard rule's exactly, so the P&L and every reported number are unchanged. Backward, a fee three dates ahead reaches $\rho_k$:
+
+$$
+\large \frac{\partial c_{k+3}}{\partial \rho_k} = \big(\varepsilon \lvert \cdot \rvert S + f\big) \thinspace \frac{\mathrm{sigmoid}'(d_{k+3} / \eta)}{\eta} \thinspace \frac{\partial d_{k+3}}{\partial \delta_{k+2}} \frac{\partial \delta_{k+2}}{\partial \delta_{k+1}} \frac{\partial \delta_{k+1}}{\partial \delta_k} \frac{\partial \delta_k}{\partial \rho_k}
+$$
+
+On a held date $\partial \delta_{k+1} / \partial \delta_k$ = 1 (up to the gate's own small term), so the signal crosses the held dates intact. The band's edges get the same signal, through $d$: a wider band means fewer crossings. The proportional cost goes through the gate too, so the gradient sees both costs a skipped trade saves, not only the fee. Under the gate the fee's gradient no longer uses $\kappa$ on trades. $\kappa$ still shapes the closing trade at settlement.
+
+Pinned by `tests/unit/test_pnl.py::test_the_gate_lets_a_fee_three_dates_ahead_reach_the_choice_that_risks_it`. A flat path, a band whose centre drifts up, and a position held for three dates that sits 0.005 shares inside the edge on day 3. Without the gate the slope of the costs in $\rho_0$ is 0. With it, the slope matches the closed form $f \thinspace \mathrm{sigmoid}'(d_3/\eta)/\eta \cdot 0.1$, plus the small terms of the held days.
+
+### Where it lives
+
+| Piece | Where | What |
+|---|---|---|
+| `band_trade(position, lower, upper, target, gate_width)` | `optionpricing/hedging/trades.py` | The one rule by which a band holds or trades. Returns a `Trade(position, planned, indicator)`. The network and the band baselines (`band_hedge`, `whalley_wilmott`) all call it. |
+| `hedge_pnl` | `optionpricing/hedging/pnl.py` | A policy may return a `Trade`. The cost is then `transaction_cost(planned, S, ..., indicator=indicator)` = `indicator * (ε |planned| S + f)`. A bare position keeps the old path (`no_hedge`, `delta_hedge`, the baselines, a network without a gate). |
+| `BandNetwork(..., rho_max, init_rho, gate_width)` | `optionpricing/ml/hedging/hedge_model.py` | `rho_max` the cap on $\rho$, in (0, 1], default 0.9. `init_rho` the starting $\rho$, default None (the old start, 0.006). `gate_width` = $\eta$, default None (no gate, returns a bare position). The width is a training setting and is not saved, so a loaded network has no gate. Old checkpoints load unchanged. |
+| `HedgeTrainConfig.gate_width`, `gate_decay`, `rho_max`, `init_rho` | `optionpricing/ml/hedging/hedge_training.py` | $\eta$ decays by a cosine to `gate_decay` of its start, like the rates. The width is logged per epoch (`gate_width` in the history). |
+| `--gate_width`, `--gate_decay`, `--rho_max`, `--init_rho` | `python main.py train-hedge` | The same, as flags. |
+
+**Why $\rho$ can now start at 0.5 and be capped at 1.** The cap at 0.9 was there because without a gate the edges learned only through the target, scaled by $1 - \rho$. With the gate they also learn through how often the band is crossed. Starting at 0.5 lets training move $\rho$ either way, so its direction checks the gradient: up under the fee, down under 1% alone.
+
+**$\eta$ is a bias-variance knob,** like $\kappa$. A small $\eta$ gives a gradient only to positions very near an edge, a large one to positions far inside too. It is chosen by a check (round 4 tries 3 values).
+
+### Short check: does $\rho$ move the right way
+
+`artifacts/runs/gate_check/gate_check.py` (about 10 min, output in `artifacts/runs/gate_check/gate_check.txt`, histories in `artifacts/runs/gate_check/*.json`). Seed 1, 10 epochs on the round 3 banks, round 3's schedule (`lr` 1e-2 to 1e-3, `w_lr` 1e-1 to 1e-2), `--learn_target --init_rho 0.5`, $\eta$ = 0.01 where gated. Fee is 1% plus <span>$</span>0.05 at $\kappa$ = 0.003. $\rho$ is measured on the validation trades of the best network.
+
+| Run | Validation CVaR loss, untrained ($) | Best ($), epoch | $\rho$ on trades, mean | Trades per path |
+|---|--:|---|--:|--:|
+| Fee, with the gate | 22.67 | 13.55, epoch 1, then frozen at 15.27 | 0.21 | 19.5 |
+| Fee, no gate | 22.67 | 8.28, epoch 10, still falling | 0.06 | 34.0 |
+| 1% only, with the gate | 9.53 | 3.84, epoch 10 | 0.07 | 41.0 |
+
+- 1% only: $\rho$ falls from 0.5 to 0.07, as it should.
+- Fee without the gate: $\rho$ falls to 0.06. The old fee gradient pushes $\rho$ down, as the check above predicts.
+- Fee with the gate: from epoch 2 on the run sits at 15.27, the no-hedge level, the zero-gradient freeze of [B-043](../../.claude/BUGS.md#b-043-fee-trained-hedging-networks-freeze-with-zero-gradient). So it says nothing yet about $\rho$. Not yet explained. The start at $\rho$ = 0.5 with the untrained tiny band trades almost daily, so the untrained loss (22.67) and the first $w$ are high, as in B-043. A large first gate gradient is a second suspect. One seed only.
 
 ## The building blocks
 

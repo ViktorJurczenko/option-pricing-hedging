@@ -11,7 +11,7 @@ What is being worked on and what comes next. Finished workstreams move to `.clau
 
 | Workstream | Status | Next step |
 |---|---|---|
-| [Hedging rebuild](#hedging-rebuild) | active | Verify why the target is not learned |
+| [Hedging rebuild](#hedging-rebuild) | active | Gate straight-through |
 | [Dividend-paying stocks](#dividend-paying-stocks) | backlog | Explain the theory to the user |
 | [Benchmark against fast American-put methods](#benchmark-against-fast-american-put-methods) | backlog | Explain the theory to the user |
 | [Longstaff-Schwartz](#longstaff-schwartz) | backlog | Check the Laguerre basis against the paper |
@@ -34,6 +34,12 @@ The pipeline mirrors the tree surrogate's: generate a dataset, train, test. The 
 **Layout.** The non-ML parts go in `optionpricing/hedging/` (`risk.py`, `costs.py`, `settlement.py`, `pnl.py`, `baselines.py`, `simulator.py`, `exercise.py`). The network pipeline goes in `optionpricing/ml/hedging/` (`generate_hedge_dataset.py`, `hedge_dataset.py`, `hedge_model.py`, `hedge_training.py`, `hedge_evaluation.py`). SAC and `HedgingEnv` live in `optionpricing/hedging/legacy/` and `optionpricing/ml/hedging/legacy/`, as the LSM-trained surrogate did, and run as `train-hedge-legacy` and `test-hedge-legacy`. `train-hedge` and `test-hedge` are the Deep Hedging commands. The choices and their reasons are recorded in `docs/results/hedging-training.md`.
 
 **Redesign after the fee experiments.** Under a fixed fee, training collapses at a constant learning rate, and the clamp cannot trade back to delta. So the training gets decaying learning rates and optional clipping, and the network gets a third output that sets how far past the edge it rebalances. One overnight round then measures both against the round 2 results.
+
+**The gate, after round 3.** Round 3's target was never learned ([B-046](BUGS.md#b-046-the-fee-trained-network-never-learns-its-target-output)). A larger `ρ` pays off a few hedge dates later, when a trade, and its fee, does not happen. The decision to trade is a hard comparison with no gradient, and the fee's straight-through gradient sits on the size of trades that do happen. So the gradient never sees a fee that an earlier decision avoided. Backpropagation already runs through the whole path, so the fix is to give that decision a gradient. A new `band_trade` function holds how a band trades, for the network and the band baselines alike. The decision is a straight-through gate, exact forward and with the slope of `σ(d / η)` backward, where `d` is the signed distance outside the band and `η` a width in shares. The fee is charged through the gate instead of through the trade's size. A fee saved 3 dates ahead then reaches `ρ` and the band's width through the held positions in between, and the P&L stays exact.
+
+**What a good hedger means.** Beating Whalley-Wilmott is required, not enough. The hedger should have the best test CVaR of all hedgers at each cost it is trained for, by more than the paired bootstrap SE. Its mean P&L, std, costs and trades should be no worse than the best band's, and no bucket of the family should be clearly lost to it. Its seeds should agree, no run should collapse, and its behaviour should make sense: `ρ` high under a fee and low under proportional costs.
+
+**Docs while the model is built.** `docs/results/hedging-training.md` gets each change and result as it lands, complete but in draft wording. The hedging docs are rewritten together once the model is done (the last step).
 
 **Decided defaults.**
 - **Contracts.** `T` from 3 months to 1 year, `σ` from 15% to 30%, `r` from 2% to 6%, `S_0/K` from 0.9 to 1.1. A narrow family first, widened once training works. The ranges are dataset parameters, so widening means generating a new dataset.
@@ -72,32 +78,27 @@ The pipeline mirrors the tree surrogate's: generate a dataset, train, test. The 
 - [x] Learned rebalance target
 - [x] Round 3 overnight experiments
 - [x] Analyse round 3
-- [ ] Verify why the target is not learned
-  On the round 3 fee checkpoints, compare autograd's slope of the training loss in the target's bias with a finite-difference slope on the same paths and `w`, with and without the fee in the gradient. Confirms or refutes the mechanism of [B-046](BUGS.md#b-046-the-fee-trained-network-never-learns-its-target-output). Also start `ρ` near 0.5 under the fee and check whether training drags it down.
-- [ ] Fixed target `ρ` as a setting
-  A `--target_rho` flag that fixes `ρ` instead of learning it, chosen from 0.5, 0.8 and 0.9 on validation, and the band retrained with it. Forcing `ρ` ≈ 0.8 on trained fee networks already lowers their validation CVaR loss by $0.42-0.54 ([`docs/results/hedging-training.md`, Round 3](../docs/results/hedging-training.md#round-3-neither-change-works-yet)). Discuss with the user before changing the code.
+- [x] Verify why the target is not learned
+- [ ] Gate straight-through
+  `optionpricing/hedging/trades.py`: `band_trade(position, lower, upper, target, gate_width)` returns the new position, the trade and its indicator, with the gate straight-through when `gate_width` (`η`) is set. `BandNetwork` and the band baselines call it, and `hedge_pnl` charges the fee through the indicator. `None` keeps today's outputs, so old checkpoints load. `ρ` starts at 0.5, and its cap becomes a setting (0.9 or 1.0). Tests: forward exactness against the hard version, the gate's slope against a finite difference, a toy path where `ρ_0` decides a fee 3 dates later.
+- [ ] Learned target by finite differences (fallback)
+  Only if the gate's gradient is too noisy. A single `ρ`, or one per maturity bucket, trained by central differences on the exact loss with common random numbers. A fixed `ρ` is the same with a zero rate. Also the reference the gate's gradient is compared with.
 - [ ] Reproduce and dissect one fee collapse
-  Rerun fee seed 1 of round 3 and save its state after every epoch until the collapse at epoch 25. Log the collapse epoch step by step: loss, gradient norm, paths above `w`, the fee's share of the gradient, which outputs move and Adam's update size. Tests the mechanism of [B-045](BUGS.md#b-045-fee-trained-hedging-networks-collapse-once-the-cvar-threshold-reaches-its-level).
+  Rerun fee seed 1 of round 3 and save its state after every epoch until the collapse at epoch 25. Log the collapse epoch step by step: loss, gradient norm, paths above `w`, the fee's share of the gradient, which outputs move and Adam's update size. Tests the mechanism of [B-045](BUGS.md#b-045-fee-trained-hedging-networks-collapse-once-the-cvar-threshold-reaches-its-level), with the gate off and on, since the steep `κ` gradient is a suspect and the gate removes it.
 - [ ] Find the lever that prevents the collapse
-  Branch from the state before the collapse for 20 epochs each: `lr` x1, x0.3 and x0.1, clipping at a running median, `κ` = 0.01, and `w` frozen. The cosine over 80 epochs still left `lr` at 0.0066-0.0095 when the runs collapsed, so the schedule was never really tested.
+  Branch from the state before the collapse for 20 epochs each: `lr` x1, x0.3 and x0.1, clipping at a running median, `κ` = 0.01, `w` frozen, and the gate. The cosine over 80 epochs still left `lr` at 0.0066-0.0095 when the runs collapsed, so the schedule was never really tested.
 - [ ] Stable fee training
-  Build the lever the branches pick, for example a rate drop once `w` has settled, a short cosine or adaptive clipping, with tests.
-- [ ] Learned target with a gradient (optional)
-  A soft trade decision in training (a sigmoid of the distance outside the band, annealed to hard) or a score-function estimator, so the gradient sees the fees a target saves later. Only if the fixed target suggests `ρ` should vary by contract.
+  Build the lever the branches pick, for example a rate drop once `w` has settled, a short cosine or adaptive clipping, with tests. Possibly nothing beyond the gate.
+- [ ] Per-bucket evaluation
+  Group the test paths by maturity, volatility and moneyness (e.g. 3 × 3 × 2 buckets) and score each hedger per bucket on CVaR, mean, std, costs and trades, so a family score cannot hide a weak region. Needed to judge a good hedger ([`docs/results/hedging-results.md`, Limits and open questions](../docs/results/hedging-results.md#limits-and-open-questions)).
 - [ ] Round 4 experiments
-  The fixed target with the stable training, 4 seeds of 50 epochs, under the fee and at 1% and 0.1% alone. Success means no fee run rises more than $0.5 above its best validation loss after epoch 10, and a mean lead over Whalley-Wilmott to delta clearly above round 3's.
-- [ ] Rewrite `docs/results/hedging-training.md` for the redesign
-  The target output and why `ρ` is capped, with a diagram of the edge, delta and `ρ` targets, and the learning-rate schedule and clipping.
-- [ ] Write up round 3 in `docs/results/hedging-results.md`
-  A new section with the round 3 tables. The fee section's provisional status and the contents table follow its results.
-- [ ] Write up every experiment in the README
-  The README still says the network is not trained on the full banks. Its highlights, status and Deep Hedging section get the measured results, and `docs/RESULTS.md` gets their index entry.
+  Gate-trained networks with the stable training, 4 seeds of 50 epochs, under the fee and at 1% and 0.1% alone, `η` over 3 values. Success is the good-hedger list of the Goal: the best test CVaR at each cost by more than the paired SE, mean, std and costs no worse than the best band's, no bucket clearly lost, seeds that agree with no rise of more than $0.5 above the best validation loss after epoch 10, and `ρ` above 0.5 under the fee and below 0.1 at 1%. A failed criterion names the next step.
 - [ ] Decide how `test-hedge` picks the band target
   Tune the target with the width, or choose it from the costs, so the strongest band is always the one compared ([B-044](BUGS.md#b-044-fee-runs-scored-the-network-against-bands-that-trade-to-their-edge-only)). Discuss with the user before changing the code.
 - [ ] Experiments: SAC on the new P&L (optional)
   SAC retrained once on the new P&L, for one comparison, if time allows.
-- [ ] Per-bucket evaluation (optional)
-  Group the test paths by maturity, volatility and moneyness (e.g. 3 × 3 × 2 buckets) and score each bucket, so a family score cannot hide a weak region. Tune the bands per bucket on the validation bank, as a baseline that knows the region ([`docs/results/hedging-results.md`, Limits and open questions](../docs/results/hedging-results.md#limits-and-open-questions)).
+- [ ] Rewrite the hedging docs once the model is done
+  `docs/results/hedging-training.md`, `docs/results/hedging-results.md` and the README rewritten together, in the house style, from the drafts written along the way: the redesign, the gate, rounds 3 and 4, and `docs/RESULTS.md`'s index entry. The README still says the network is not trained on the full banks.
 
 
 ## Backlog

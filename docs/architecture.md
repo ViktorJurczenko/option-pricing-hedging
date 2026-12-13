@@ -61,6 +61,7 @@ The Deep Hedging building blocks. Each one is a file, and training, evaluation a
 | [simulator.py](../optionpricing/hedging/simulator.py) | `ScenarioBank`, seeded put contracts and their daily price paths | [hedging-training.md](results/hedging-training.md) |
 | [exercise.py](../optionpricing/hedging/exercise.py) | the day each holder exercises: optimal (tree), late, LSM or never | [hedging-training.md](results/hedging-training.md) |
 | [pnl.py](../optionpricing/hedging/pnl.py) | the terminal P&L of a hedged short put, the one place the accounting lives, with `HedgeSettings` (how a hedge is booked) and `HedgeOutcome` | [hedging-training.md](results/hedging-training.md) |
+| [trades.py](../optionpricing/hedging/trades.py) | `band_trade`, how a no-trade band holds or trades, for the network and the band baselines, with the optional straight-through gate on the decision | [hedging-training.md](results/hedging-training.md#the-gate-on-the-trade-decision-draft) |
 | [costs.py](../optionpricing/hedging/costs.py) | proportional and fixed transaction costs | |
 | [settlement.py](../optionpricing/hedging/settlement.py) | settlement at exercise or expiry, in cash or by delivery | |
 | [risk.py](../optionpricing/hedging/risk.py) | risk measures of the P&L, and `RiskMeasure`, the one training and testing are judged on | |

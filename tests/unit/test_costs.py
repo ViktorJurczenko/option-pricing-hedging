@@ -149,3 +149,28 @@ def test_kappa_is_validated_even_when_no_gradient_uses_it(fixed):
     # without a fee, or without a gradient, kappa plays no part, but a bad value is still a caller error
     with torch.no_grad(), pytest.raises(ValueError, match="kappa must be positive"):
         transaction_cost(trades([0.1]), SPOT, EPS, fixed, kappa=-1.0)
+
+
+# with a trade indicator (a gated band, trades.py)
+
+
+def test_an_indicator_of_one_charges_the_same_cost_as_a_nonzero_trade():
+    x = trades([0.5, -0.0005, 0.2])
+    with_indicator = transaction_cost(x, SPOT, EPS, FEE, KAPPA, indicator=torch.ones(3, dtype=torch.float64))
+    assert torch.equal(with_indicator, transaction_cost(x, SPOT, EPS, FEE, KAPPA))
+
+
+def test_an_indicator_of_zero_charges_nothing_for_a_planned_trade():
+    # inside the band, `trade` is the trade the band would make, and none is made
+    cost = transaction_cost(trades([0.3]), SPOT, EPS, FEE, indicator=torch.zeros(1, dtype=torch.float64))
+    assert cost.item() == 0
+
+
+def test_the_indicator_carries_the_whole_cost_as_its_gradient_and_kappa_plays_no_part():
+    # cost = indicator * (eps |x| S + f): its slope in the indicator is the cost of the trade if it is made, and
+    # no kappa is needed even though the trade requires a gradient
+    x = trades([0.3, -0.3], requires_grad=True)
+    indicator = torch.tensor([0.0, 1.0], dtype=torch.float64, requires_grad=True)
+    transaction_cost(x, SPOT, EPS, FEE, indicator=indicator).sum().backward()
+    assert indicator.grad.tolist() == pytest.approx([EPS * 0.3 * SPOT + FEE] * 2)
+    assert x.grad.tolist() == pytest.approx([0.0, -EPS * SPOT])  # the proportional slope only where traded

@@ -64,8 +64,30 @@ def add_arguments(parser):
     group.add_argument(
         "--learn_target",
         action="store_true",
-        help="Add a third output rho: a trade goes to the band's edge, then a fraction rho (up to 0.9) of the way "
-        "on to delta. Off, it stops at the edge.",
+        help="Add a third output rho: a trade goes to the band's edge, then a fraction rho (up to --rho_max) of "
+        "the way on to delta. Off, it stops at the edge.",
+    )
+    group.add_argument(
+        "--rho_max", default=defaults.rho_max, type=float, help="Cap on rho (--learn_target), in (0, 1]."
+    )
+    group.add_argument(
+        "--init_rho",
+        default=defaults.init_rho,
+        type=float,
+        help="rho for every input at the start (--learn_target), in (0, --rho_max). Default: 0.006 at a cap of 0.9.",
+    )
+    group.add_argument(
+        "--gate_width",
+        default=defaults.gate_width,
+        type=float,
+        help="Width in shares of the straight-through gate on the trade decision, so a fee saved on a later date "
+        "reaches the network's gradient. Default: the hard decision, with the fee's gradient on the trade size.",
+    )
+    group.add_argument(
+        "--gate_decay",
+        default=defaults.gate_decay,
+        type=float,
+        help="Fraction of --gate_width left at the last step, reached by a cosine. 1 keeps it constant.",
     )
     add_settings_arguments(parser, inherit=False)
     group = parser.add_argument_group("optimization")
@@ -116,7 +138,11 @@ def train_config(args) -> HedgeTrainConfig:
         "init_logit",
         "activation",
         "learn_target",
+        "rho_max",
+        "init_rho",
         "boundary_input",
+        "gate_width",
+        "gate_decay",
         "epochs",
         "batch_size",
         "lr",

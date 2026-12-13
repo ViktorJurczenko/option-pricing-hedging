@@ -10,6 +10,7 @@ import torch
 from optionpricing.hedging.pnl import HedgeOutcome, HedgeSettings, hedge_pnl
 from optionpricing.hedging.settlement import cash_settlement, physical_settlement
 from optionpricing.hedging.simulator import DAYS_PER_YEAR, simulate_scenarios
+from optionpricing.hedging.trades import Trade, band_trade
 from optionpricing.pricing.european.black_scholes import black_scholes_delta, black_scholes_price
 
 STRIKE = 100.0
@@ -307,3 +308,83 @@ def test_trades_count_the_dates_where_the_position_changed():
 def test_trades_of_a_hedge_with_no_date_are_zero():
     outcome = HedgeOutcome(pnl=torch.zeros(2), costs=torch.zeros(2), positions=torch.zeros((2, 0)))
     assert outcome.trades.tolist() == [0, 0]
+
+
+# policies that return a Trade (a gated band, trades.py)
+
+
+def band_policy(gate_width=None, rho=0.5, half_width=0.1):
+    """A band of fixed half-width around inputs row 0 that trades a fraction rho of the way from the edge to its
+    centre. With a gate it returns the whole Trade, as BandNetwork does."""
+
+    def policy(inputs, position):
+        centre = inputs[:, 0]
+        lower, upper = centre - half_width, centre + half_width
+        edge = torch.clamp(position, lower, upper)
+        trade = band_trade(position, lower, upper, edge + rho * (centre - edge), gate_width)
+        return trade if gate_width is not None else trade.position
+
+    return policy
+
+
+def test_a_gated_band_books_the_same_pnl_costs_and_positions_as_the_hard_one():
+    data = random_paths(n=40, n_days=30, seed=11)
+    data["inputs"] = -0.4 + 0.05 * data["inputs"]  # a centre near a put's delta, so the band both holds and trades
+    hard = hedge_pnl(band_policy(), **data, **COSTS)
+    gated = hedge_pnl(band_policy(gate_width=0.01), **data, **COSTS)
+    assert torch.equal(gated.pnl, hard.pnl)
+    assert torch.equal(gated.costs, hard.costs)
+    assert torch.equal(gated.positions, hard.positions)
+
+
+def drifting_centre(delta_3):
+    """One flat path of 5 days (rate 0, spot at the strike, so no gain and no payoff) whose band centre goes from
+    -0.5 to -0.4501 on days 1 and 2, then to `delta_3` on day 3. The put is settled on day 4, so the hedge dates
+    are days 0 to 3."""
+    centre = torch.tensor([[[-0.5, -0.4501, -0.4501, delta_3, delta_3]]], dtype=torch.float64)
+    return {
+        "inputs": centre,
+        "spot": torch.full((1, 5), STRIKE, dtype=torch.float64),
+        "tau": torch.tensor([4]),
+        "premium": 0.0,
+        "strike": STRIKE,
+        "rate": 0.0,
+    }
+
+
+def test_the_gate_lets_a_fee_three_dates_ahead_reach_the_choice_that_risks_it():
+    # Day 0 trades from 0 down to the upper edge -0.4, then rho of the way on to -0.5: -0.4 - 0.1 rho = -0.45 at
+    # rho = 0.5. It holds on days 1 and 2, near the centre. On day 3 the lower edge is -0.455, 0.005 below the
+    # position: no trade, but a larger rho would put the position below the edge and pay a fee. Only the gate
+    # sees that.
+    eta, fee = 0.01, 0.05
+    costs = {"fixed": fee, "kappa": 0.003}
+
+    def slope(gate_width):
+        rho = torch.tensor(0.5, dtype=torch.float64, requires_grad=True)
+        outcome = hedge_pnl(band_policy(gate_width, rho), **drifting_centre(-0.355), **costs)
+        assert outcome.trades.item() == 1  # day 0 only, in both cases
+        outcome.costs.sum().backward()
+        return rho.grad.item()
+
+    # Without the gate the only fee gradient is kappa's, on trades of ~0.45 shares: e^-150, nothing.
+    assert slope(None) == pytest.approx(0.0, abs=1e-12)
+
+    # With it, each held day k adds f * sigmoid'(d_k / eta) / eta * dd_k/drho, with dposition/drho = -0.1. On day 3
+    # d_3 = lower_3 - position = -0.005, so dd_3/drho = +0.1. On days 1 and 2 the position is nearer the upper
+    # edge, d = position - upper = -0.0999 and dd/drho = -0.1. Day 0, 0.4 outside its band, adds ~e^-40. The
+    # planned trades of days 1-2 (5e-5 shares) move later positions by ~1e-9 of the slope.
+    def sigmoid_slope(d):
+        s = 1 / (1 + math.exp(-d / eta))
+        return s * (1 - s) / eta
+
+    expected = fee * (0.1 * sigmoid_slope(-0.005) - 2 * 0.1 * sigmoid_slope(-0.0999))
+    assert slope(eta) == pytest.approx(expected, rel=1e-6)
+
+
+def test_a_trade_with_fields_of_the_wrong_shape_raises():
+    def policy(inputs, position):
+        return Trade(position, position[:1], torch.zeros_like(position))
+
+    with pytest.raises(ValueError, match="Trade's fields"):
+        hedge_pnl(policy, **random_paths(seed=10))

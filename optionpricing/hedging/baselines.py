@@ -21,6 +21,7 @@ from collections.abc import Callable, Sequence
 import torch
 
 from optionpricing.hedging.pnl import Policy
+from optionpricing.hedging.trades import band_trade
 
 # The rows of the `inputs` tensor every baseline reads, in this order. Units:
 # - spot: share price, in dollars.
@@ -94,13 +95,12 @@ def _check_target(target: str) -> None:
 def _band(delta: torch.Tensor, half_width: torch.Tensor, position: torch.Tensor, target: str) -> torch.Tensor:
     """Hold `position` while it is within `half_width` of `delta`, else trade to the band's edge or to delta.
 
-    Inside the band the returned position is exactly the one held, not a value close to it, so `hedge_pnl` sees a
-    zero trade and charges no fixed fee. On the band's edge the position counts as inside.
+    The rule is `trades.band_trade`'s, the network's too. Inside the band the returned position is exactly the one
+    held, so `hedge_pnl` sees a zero trade and charges no fixed fee. On the band's edge the position counts as
+    inside.
     """
-    if target == "edge":
-        # clamp returns its input unchanged when it lies between the bounds
-        return torch.clamp(position, delta - half_width, delta + half_width)
-    return torch.where((position - delta).abs() <= half_width, position, delta)
+    to = None if target == "edge" else delta
+    return band_trade(position, delta - half_width, delta + half_width, to).position
 
 
 def band_hedge(half_width: float, target: str = "edge") -> Policy:
