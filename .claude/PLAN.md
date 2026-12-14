@@ -89,6 +89,7 @@ The pipeline mirrors the tree surrogate's: generate a dataset, train, test. The 
 - [x] Stable fee training
 - [x] Confirm the stable training
   `notes/overnight_experiments.ps1`, one seed, 40 epochs, a constant `lr` of 1e-2, started at the tuned band: the fee with the gate at `η` = 0.01 and 0.1, the fee without the gate, and 1% alone. Pass: no zero-gradient or skipped step, the largest gradient norm under 100 times the median, no epoch after epoch 10 more than $0.5 above the run's best validation loss, and every fee run's best below round 3's 5.70. The results go to [`docs/results/hedging-training.md`, Stable training under a fee](../docs/results/hedging-training.md#stable-training-under-a-fee-draft). Ran 2026-12-14: the gate at `η` = 0.1, no gate and 1% pass. `η` = 0.01 has clean gradients but fails the late-stability check (swings of up to $0.8), so it is too narrow for round 4's `η` grid. The user closed the step on 2026-12-14 and dropped `η` = 0.01 from round 4.
+- [x] Widen the spike guard's clip to 10 medians
 - [ ] Per-bucket evaluation
   Group the test paths by maturity, volatility and moneyness (e.g. 3 × 3 × 2 buckets) and score each hedger per bucket on CVaR, mean, std, costs and trades, so a family score cannot hide a weak region. Needed to judge a good hedger ([`docs/results/hedging-results.md`, Limits and open questions](../docs/results/hedging-results.md#limits-and-open-questions)).
 - [ ] Round 4 experiments

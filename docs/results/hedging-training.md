@@ -458,7 +458,7 @@ flowchart TB
     BACK["backward: the gradient norm"]
     GUARD{"Spike guard"}
     SKIP["skip the step, count it"]
-    CLIP["clip to 5 x the median<br/>of the last 50 kept norms"]
+    CLIP["clip to 10 x the median<br/>of the last 50 kept norms"]
     ADAM["Adam step, constant lr"]
     START --> BATCH --> HEDGE --> W --> LOSS --> BACK --> GUARD
     GUARD -- "not finite" --> SKIP
@@ -475,13 +475,13 @@ flowchart TB
 
 **A held date passes the gradient on unchanged (R3).** Above: the gate's slope in the position, and the network's reading of the position, both treat the held position as a constant.
 
-**A spike guard stands before Adam (R5).** Adam divides each step by the square root of a running mean of squared gradients, its second moment. A gradient 1,000 times the usual size dominates that mean for hundreds of steps, which shrinks every later step to almost nothing, as in R3. The step that carries the spike is itself a jump of many learning rates in one direction, as in R5. So a step whose gradient norm is not finite is skipped, and from the 20th kept step on, a norm above 5 times the median of the last 50 kept steps is clipped to that level. A step with a zero gradient does not enter that median: with half the window at 0, the cap would be 0 and every later step clipped to nothing ([B-051](../../.claude/BUGS.md#b-051)). A cap relative to the run's own median needs no setting per cost, unlike round 3's fixed cap of 5.67, which was set from one run.
+**A spike guard stands before Adam (R5).** Adam divides each step by the square root of a running mean of squared gradients, its second moment. A gradient 1,000 times the usual size dominates that mean for hundreds of steps, which shrinks every later step to almost nothing, as in R3. The step that carries the spike is itself a jump of many learning rates in one direction, as in R5. So a step whose gradient norm is not finite is skipped, and from the 20th kept step on, a norm above 10 times the median of the last 50 kept steps is clipped to that level. A step with a zero gradient does not enter that median: with half the window at 0, the cap would be 0 and every later step clipped to nothing ([B-051](../../.claude/BUGS.md#b-051)). A cap relative to the run's own median needs no setting per cost, unlike round 3's fixed cap of 5.67, which was set from one run.
 
 | Guard constant | Value | Why |
 |---|---|---|
 | `GUARD_WINDOW` | 50 kept steps | About 4 epochs of the full banks: long enough for a stable median, short enough to follow the norm as it falls during training. |
 | `GUARD_WARMUP` | 20 kept steps | The median of a handful of steps would clip normal steps. |
-| `GUARD_FACTOR` | 5 | The usual steps of a run vary by about 3 times around their median, and a spike is 1,000 to 1e16 times it. |
+| `GUARD_FACTOR` | 10 | In the confirmation runs, an epoch's largest step reached 4.6 times the epoch's mean norm. The median sits below the mean, so a clip at 5, the first setting, caught ordinary steps (the clipped steps in the table below). A spike is 1,000 to 1e16 times the median. A step at the cap raises Adam's second moment by about 10%, and its own step to under 2 learning rates. From about 30 times on, the raised second moment would slow every later step for hundreds of steps. |
 
 **Full batches only (R4).** An epoch is `n // batch_size` full batches. The order is reshuffled every epoch, so the paths left out change from one epoch to the next.
 
@@ -513,7 +513,7 @@ The checkpoints of rounds 2 and 3 still load, and `test-hedge` still scores them
 | Fee, no gate | 4.860, epoch 12 | 5.146 | 0 / 0 | −4.904 | +1.43 ± 0.05 | 9.3 | 0.51 (0.43 to 0.73) | yes |
 | 1% only | 3.636, epoch 30 | 3.705 | 0 / 2 | −3.666 | +0.95 ± 0.03 | 47.4 | 0.009 (0.007 to 0.048) | yes |
 
-Under the fee, Whalley-Wilmott trading to delta scores −6.330 on the test bank, and the fixed band −6.554. At 1%, Whalley-Wilmott trading to its edge scores −4.613. No run had a zero-gradient step. Every fee run's best is below round 3's best fee network, 5.70.
+Under the fee, Whalley-Wilmott trading to delta scores −6.330 on the test bank, and the fixed band −6.554. At 1%, Whalley-Wilmott trading to its edge scores −4.613. No run had a zero-gradient step. These runs clipped at 5 times the median. An epoch's largest gradient norm reached 2.96 to 4.61 times the epoch's mean norm across the four runs, so the 4 clipped steps were ordinary steps at the edge, not spikes, and the factor is now 10. Every fee run's best is below round 3's best fee network, 5.70.
 
 **Source.** `notes/overnight_experiments.ps1` (about 50 min) wrote `artifacts/runs/confirm_stable/` (histories in `artifacts/runs/confirm_stable/hist/`, reports in `artifacts/runs/confirm_stable/report/`, one pass line per run in `artifacts/runs/confirm_stable/status.txt`, from `notes/confirm_check.py`). The SEs and $\rho$ come from `artifacts/runs/confirm_stable/rho_and_se.py` (about 5 min), output in `artifacts/runs/confirm_stable/rho_and_se.txt`.
 

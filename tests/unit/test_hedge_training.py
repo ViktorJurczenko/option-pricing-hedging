@@ -281,6 +281,16 @@ def test_spike_cap_is_a_multiple_of_the_median_after_the_warmup():
     assert spike_cap(norms) == GUARD_FACTOR * 3.0
 
 
+def test_the_spike_cap_lets_ordinary_steps_through_and_clips_spikes():
+    # In the confirmation runs an epoch's largest step reached 4.6 times the epoch's mean norm, and the median of
+    # these right-skewed norms sits below the mean, so a cap at 5 medians clipped ordinary steps. From about 30
+    # times the usual norm, a step raises Adam's second moment enough to slow every later step for hundreds of
+    # steps (docs/results/hedging-training.md, "Stable training under a fee").
+    cap = spike_cap([1.0] * GUARD_WARMUP)
+    assert cap > 5.0
+    assert cap <= 30.0
+
+
 # the network and the checkpoint
 
 

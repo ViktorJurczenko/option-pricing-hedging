@@ -19,7 +19,7 @@ the delta hedge instead, a fee-trained network first had to widen its band about
 where it froze or overshot.
 
 A spike guard stands between the gradient and Adam: a step whose gradient norm is not finite is skipped, and
-from the 20th kept step on the norm is clipped at 5 times the median of the last 50 kept steps with a nonzero
+from the 20th kept step on the norm is clipped at 10 times the median of the last 50 kept steps with a nonzero
 gradient. One spike fills Adam's
 second moment and throws the network into heavy trading (.claude/BUGS.md, B-045). Every step uses a full batch,
 so no epoch ends on a small, noisy one (B-049). The rate and the gate's width are constant.
@@ -72,7 +72,10 @@ MIN_HALF_WIDTH = math.log1p(math.exp(-5.0))
 # 1e16 times the usual norm (docs/results/hedging-training.md, "Stable training under a fee").
 GUARD_WINDOW = 50  # kept steps the median is taken over, about 4 epochs of the full banks
 GUARD_WARMUP = 20  # kept steps before clipping starts, so the median is not that of a handful of steps
-GUARD_FACTOR = 5.0  # the clip, in medians: the usual steps of a run vary by about 3x around their median
+# The clip, in medians. An epoch's largest step reached 4.6 times the epoch's mean norm in the confirmation runs
+# (same doc, "The confirmation runs"), so a clip at 5 caught ordinary steps. 10 leaves them room, sits 100 times
+# below the smallest spike, and a step at the cap barely moves Adam's second moment (about 10%).
+GUARD_FACTOR = 10.0
 
 # Half-widths above this would overflow `expm1` when mapped to the network's logit, in shares. A band this wide
 # never trades at all, so no real start comes near it.
