@@ -15,6 +15,15 @@ probability of trading, and the new position and the cost are those of "trade wi
 
 Forward both are exactly the hard rule's. Backward, a fee saved later reaches every earlier choice through the
 positions held in between, since a held position passes its gradient on unchanged.
+
+In the position, the gate's slope reads the held position as a constant: it reaches the band's edges and the
+target, not the position the band was given. With the full slope, a held date multiplies the gradient on the
+position by `1 + planned σ'(d/η) / η · ∂d/∂held`. That factor exceeds 1 whenever the planned trade points to the
+nearest edge, for example toward delta when delta sits on an edge, and it compounds over hundreds of held dates:
+gradient norms of 1e4 to 1e17 that froze or collapsed fee training (.claude/BUGS.md, B-048). Without that term
+a held date passes the gradient on with a factor of exactly 1. The cost keeps the full slope, held position
+included: a fee is charged once per date, so that slope adds to the gradient instead of multiplying it, and it
+is the path by which a fee saved later reaches the earlier choices.
 """
 
 import math
@@ -82,8 +91,11 @@ def band_trade(
     indicator = hard.to(position.dtype)
     if gate_width is None:
         return Trade(new, planned, indicator)
-    soft = torch.sigmoid(distance / gate_width)
     # Forward: soft - soft.detach() is exactly 0, so the position and the indicator are exact. Backward: the
     # gate's slope, times the planned trade for the position.
+    soft = torch.sigmoid(distance / gate_width)
     nudge = soft - soft.detach()
-    return Trade(new + nudge * planned, planned, indicator + nudge)
+    # the position's gate holds the held position constant, so a held date's factor is exactly 1 (see the module)
+    held = position.detach()
+    soft_held = torch.sigmoid(torch.maximum(lower - held, held - upper) / gate_width)
+    return Trade(new + (soft_held - soft_held.detach()) * planned, planned, indicator + nudge)

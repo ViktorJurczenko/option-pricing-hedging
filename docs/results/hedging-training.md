@@ -10,7 +10,7 @@ This page explains the Deep Hedging model built in this project: what it does, h
 
 **Where it comes from.** The project's first hedger was a reinforcement-learning agent, Soft Actor-Critic (SAC). Its environment booked each hedge one day late ([B-037](../../.claude/BUGS.md#b-037-hedgingenv-applies-each-hedge-one-step-late)) and had no cash account ([B-038](../../.claude/BUGS.md#b-038-hedging-pl-has-no-cash-account-so-the-delta-baseline-hedges-the-wrong-liability)). Its exercise dates came from a rule fitted on the same paths it was tested on. Rather than patch it, I rebuilt the hedger on a correct P&L. SAC is kept as `train-hedge-legacy` and `test-hedge-legacy` for one later comparison.
 
-**Status.** Everything on this page is built and runs through the commands above. The network is trained and scored on the full banks, and [hedging-results.md](hedging-results.md) holds the results. The fixed-fee sweep, a retrain with a faster CVaR threshold and a redesign for the fee ([The redesign under a fixed fee](#the-redesign-under-a-fixed-fee)) have run. Training under a fee is not stable yet ([B-045](../../.claude/BUGS.md#b-045-fee-trained-hedging-networks-collapse-once-the-cvar-threshold-reaches-its-level)), and the redesign's target output stays near its starting value. The work is planned in [`.claude/PLAN.md`, Hedging rebuild](../../.claude/PLAN.md#hedging-rebuild).
+**Status.** Everything on this page is built and runs through the commands above. The network is trained and scored on the full banks, and [hedging-results.md](hedging-results.md) holds the results. The fixed-fee sweep, a retrain with a faster CVaR threshold and a redesign for the fee ([The redesign under a fixed fee](#the-redesign-under-a-fixed-fee)) have run. Training under a fee was not stable ([B-045](../../.claude/BUGS.md#b-045-fee-trained-hedging-networks-collapse-once-the-cvar-threshold-reaches-its-level)). The training step has been rebuilt for it, and one seed of confirmation runs trains 40 epochs under the fee without a collapse ([Stable training under a fee](#stable-training-under-a-fee-draft)). The redesign's target output stays near its starting value without the gate. The work is planned in [`.claude/PLAN.md`, Hedging rebuild](../../.claude/PLAN.md#hedging-rebuild).
 
 **Units.** Positions are in shares per option. Prices and P&L are per option at $K$ = 100, in dollars. Costs use a proportional rate $\varepsilon$ (1% means 1 cent per dollar traded) and a fixed fee $f$ per trade.
 
@@ -28,6 +28,7 @@ Each section below gives one choice: what was chosen, what it implies, and why.
 | [The fixed fee: straight-through](#the-fixed-fee-straight-through) | The P&L charges the exact fee, and the gradient uses a smooth look-alike. |
 | [The redesign under a fixed fee](#the-redesign-under-a-fixed-fee) | A learned target past the edge, decaying rates and clipping. In round 3 every fee run still collapses and the target is not learned, though a larger one would score about $0.5 better. |
 | [The gate on the trade decision (draft)](#the-gate-on-the-trade-decision-draft) | Why the gradient misses fees saved later, checked by finite differences, and the straight-through gate that fixes it. Draft. |
+| [Stable training under a fee (draft)](#stable-training-under-a-fee-draft) | Why fee training froze and collapsed, five mechanisms from a step-level probe, and the rebuilt training step: the batch's quantile as $w$, a start at the best constant band, a gate that cannot compound, a spike guard and full batches. Draft. |
 | [The building blocks](#the-building-blocks) | Risk measures, costs and settlement each live in one file, shared by training and testing. CVaR at 95% is the default. |
 | [The pipeline](#the-pipeline) | Dataset, training and testing are three steps, so one bank serves many experiments. |
 | [How the pieces fit](#how-the-pieces-fit) | The types and functions of the pipeline, as a diagram. |
@@ -264,8 +265,10 @@ Under a fixed fee the round 2 networks had two weaknesses ([hedging-results.md, 
 | Change | What it does | Flag |
 |---|---|---|
 | Learned target | A third output $c_k$ moves a position that leaves the band past the edge $e_k$, a fraction $\rho_k = 0.9 \mathrm{sigmoid}(c_k)$ of the way to delta. $\rho$ starts at 0.006, so the untrained network trades to the edge. | `--learn_target` |
-| Decaying rates | Each Adam rate falls by a cosine over the run, to the fraction given of its start. | `--lr_decay`, `--w_lr_decay` |
-| Clipping | The norm of the network's gradient is capped at every step. | `--grad_clip` |
+| Decaying rates | Each Adam rate falls by a cosine over the run, to the fraction given of its start. | `--lr_decay`, `--w_lr_decay` (removed since) |
+| Clipping | The norm of the network's gradient is capped at every step. | `--grad_clip` (removed since) |
+
+The two training changes were removed after round 3, replaced by the rebuilt training step of [Stable training under a fee](#stable-training-under-a-fee-draft).
 
 $$
 \large \delta_k = e_k + \rho_k \big(\Delta_k - e_k\big), \qquad e_k = \mathrm{clamp}\big(\delta_{k-1},\space \Delta_k + l_k,\space \Delta_k + u_k\big)
@@ -362,7 +365,7 @@ $$
 \large \frac{\partial c_{k+3}}{\partial \rho_k} = \big(\varepsilon \lvert \cdot \rvert S + f\big) \thinspace \frac{\mathrm{sigmoid}'(d_{k+3} / \eta)}{\eta} \thinspace \frac{\partial d_{k+3}}{\partial \delta_{k+2}} \frac{\partial \delta_{k+2}}{\partial \delta_{k+1}} \frac{\partial \delta_{k+1}}{\partial \delta_k} \frac{\partial \delta_k}{\partial \rho_k}
 $$
 
-On a held date $\partial \delta_{k+1} / \partial \delta_k$ = 1 (up to the gate's own small term), so the signal crosses the held dates intact. The band's edges get the same signal, through $d$: a wider band means fewer crossings. The proportional cost goes through the gate too, so the gradient sees both costs a skipped trade saves, not only the fee. Under the gate the fee's gradient no longer uses $\kappa$ on trades. $\kappa$ still shapes the closing trade at settlement.
+On a held date $\partial \delta_{k+1} / \partial \delta_k$ = 1 exactly, since the gate's slope in the position reads the held position as a constant, so the signal crosses the held dates intact. With the full slope the factor was not 1, and it compounded over the dates ([Why the gate's gradient exploded](#why-the-gates-gradient-exploded)). The band's edges get the same signal, through $d$: a wider band means fewer crossings. The proportional cost goes through the gate too, so the gradient sees both costs a skipped trade saves, not only the fee. Under the gate the fee's gradient no longer uses $\kappa$ on trades. $\kappa$ still shapes the closing trade at settlement.
 
 Pinned by `tests/unit/test_pnl.py::test_the_gate_lets_a_fee_three_dates_ahead_reach_the_choice_that_risks_it`. A flat path, a band whose centre drifts up, and a position held for three dates that sits 0.005 shares inside the edge on day 3. Without the gate the slope of the costs in $\rho_0$ is 0. With it, the slope matches the closed form $f \thinspace \mathrm{sigmoid}'(d_3/\eta)/\eta \cdot 0.1$, plus the small terms of the held days.
 
@@ -373,8 +376,8 @@ Pinned by `tests/unit/test_pnl.py::test_the_gate_lets_a_fee_three_dates_ahead_re
 | `band_trade(position, lower, upper, target, gate_width)` | `optionpricing/hedging/trades.py` | The one rule by which a band holds or trades. Returns a `Trade(position, planned, indicator)`. The network and the band baselines (`band_hedge`, `whalley_wilmott`) all call it. |
 | `hedge_pnl` | `optionpricing/hedging/pnl.py` | A policy may return a `Trade`. The cost is then `transaction_cost(planned, S, ..., indicator=indicator)` = `indicator * (ε |planned| S + f)`. A bare position keeps the old path (`no_hedge`, `delta_hedge`, the baselines, a network without a gate). |
 | `BandNetwork(..., rho_max, init_rho, gate_width)` | `optionpricing/ml/hedging/hedge_model.py` | `rho_max` the cap on $\rho$, in (0, 1], default 0.9. `init_rho` the starting $\rho$, default None (the old start, 0.006). `gate_width` = $\eta$, default None (no gate, returns a bare position). The width is a training setting and is not saved, so a loaded network has no gate. Old checkpoints load unchanged. |
-| `HedgeTrainConfig.gate_width`, `gate_decay`, `rho_max`, `init_rho` | `optionpricing/ml/hedging/hedge_training.py` | $\eta$ decays by a cosine to `gate_decay` of its start, like the rates. The width is logged per epoch (`gate_width` in the history). |
-| `--gate_width`, `--gate_decay`, `--rho_max`, `--init_rho` | `python main.py train-hedge` | The same, as flags. |
+| `HedgeTrainConfig.gate_width`, `rho_max`, `init_rho` | `optionpricing/ml/hedging/hedge_training.py` | $\eta$ is constant over the run. |
+| `--gate_width`, `--rho_max`, `--init_rho` | `python main.py train-hedge` | The same, as flags. |
 
 **Why $\rho$ can now start at 0.5 and be capped at 1.** The cap at 0.9 was there because without a gate the edges learned only through the target, scaled by $1 - \rho$. With the gate they also learn through how often the band is crossed. Starting at 0.5 lets training move $\rho$ either way, so its direction checks the gradient: up under the fee, down under 1% alone.
 
@@ -392,7 +395,135 @@ Pinned by `tests/unit/test_pnl.py::test_the_gate_lets_a_fee_three_dates_ahead_re
 
 - 1% only: $\rho$ falls from 0.5 to 0.07, as it should.
 - Fee without the gate: $\rho$ falls to 0.06. The old fee gradient pushes $\rho$ down, as the check above predicts.
-- Fee with the gate: from epoch 2 on the run sits at 15.27, the no-hedge level, the zero-gradient freeze of [B-043](../../.claude/BUGS.md#b-043-fee-trained-hedging-networks-freeze-with-zero-gradient). So it says nothing yet about $\rho$. Not yet explained. The start at $\rho$ = 0.5 with the untrained tiny band trades almost daily, so the untrained loss (22.67) and the first $w$ are high, as in B-043. A large first gate gradient is a second suspect. One seed only.
+- Fee with the gate: from epoch 2 on the run sits at 15.27, the no-hedge level, the zero-gradient freeze of [B-043](../../.claude/BUGS.md#b-043-fee-trained-hedging-networks-freeze-with-zero-gradient). So it says nothing yet about $\rho$. Explained since: a stale $w$ emptied the tail, and the gate's gradient compounded over held dates ([Stable training under a fee](#stable-training-under-a-fee-draft)).
+
+## Stable training under a fee (draft)
+
+> **Draft.** Information first, wording later: this section is rewritten with the rest of the hedging docs once the model is done ([`.claude/PLAN.md`, Hedging rebuild](../../.claude/PLAN.md#hedging-rebuild)).
+
+Under a fixed fee, training kept going wrong in two ways. Some runs froze: the gradient went to exactly 0, or the weights stopped moving, and the run never recovered. The others collapsed: a few epochs after their best, the validation loss jumped and the network started trading heavily. This section explains what caused both and how the training step was rebuilt so that neither can happen. It assumes only the CVaR objective of [The risk measures](#the-risk-measures) and the gate of [The gate on the trade decision](#the-gate-on-the-trade-decision-draft).
+
+### What froze, and why
+
+Round 3's collapses took 20 to 30 epochs to appear, and its logs had one line per epoch, too coarse to see a mechanism. So I wrote a short probe that logs every training step: the loss, the CVaR threshold $w$, how many paths are above $w$, how many of them never hold a share, the gradient norm and the trades per path. Each variant changes one thing.
+
+**Probe setting.** The round 1 banks (`artifacts/runs/exp_overnight/data/tree`, 50,000 training paths, 10,000 validation paths), a <span>$</span>0.05 fee on top of the 1% cost at $\kappa$ = 0.003, `--learn_target` with $\rho$ starting at 0.5, the 4 × 32 network, batches of 4,096, seed 1. `lr` falls by a cosine from 1e-2 to 1e-3 over 10 or 80 epochs, as in round 3, and a learned $w$ has its round 3 rate, 1e-1. Variants named `quantile_w` instead set $w$ to the batch's 95% loss quantile at every step.
+
+It found five mechanisms. Each ends in a state that gradient descent cannot leave by itself.
+
+| | Mechanism | What the probe showed |
+|---|---|---|
+| R1 | **A stale $w$ empties the tail** ([B-043](../../.claude/BUGS.md#b-043)). Under the fee the untrained delta hedge pays about <span>$</span>11 of costs, so the loss falls from about 22 to 6 within one epoch. A learned $w$ moves by about its learning rate per step and cannot follow. Once every loss is below $w$, the CVaR gradient is exactly 0. Adam's momentum still moves the weights for about 10 steps with no feedback, and the band widens into no hedge. Then the tail paths hold 0 shares on every date, so their P&L no longer depends on the network, and the gradient stays 0 for good. | With a learned $w$, from epoch 1 step 9 on no path is above $w$. Trades per path still fall from 80 to 26 to 12, and the run ends at the no-hedge level, 15.276. With `quantile_w`, 205 of 4,096 paths are in the tail at every step and none of them is unhedged. Validation is 9.35 after epoch 1 and 6.17 after epoch 2. |
+| R2 | **The start is 30 times too narrow.** The untrained network is the delta hedge to within 0.0067 shares, which trades 138 times per path. The best constant band under the fee trades to delta and is 0.2 shares wide, with 4.8 trades per path ([`hedging-results.md`, Under a fixed fee the network only ties the best band](hedging-results.md#under-a-fixed-fee-the-network-only-ties-the-best-band)). The best band that trades to its edge is 0.1 shares, the start the tuning picks (see the fixes below). Getting from one to the other is a violent phase, and R1 strikes in it. | From the delta start with `quantile_w`: gradient norms of 10 to 33, and a bumpy validation loss (6.17, then 6.86). Started at the 0.2-share band without the gate: gradient norm about 1, and 5.34 after one epoch, below round 3's best networks (5.70 to 6.36). |
+| R3 | **The gate's gradient compounds over held dates** ([B-048](../../.claude/BUGS.md#b-048)). Explained below. | At $\eta$ = 0.01, started at the 0.2-share band: gradient norms of 1e7 to 1e17 or infinite at every step, and a validation loss stuck at 6.457 to 6.460. The same start without the target: norm about 3. Without the gate: about 1. |
+| R4 | **The last batch is small** ([B-049](../../.claude/BUGS.md#b-049)). 50,000 paths in batches of 4,096 leave 848, with 43 in the tail. | With `quantile_w`, the last step's norm is 33, 183 and 355 in the first three epochs, against about 10 for the full steps. |
+| R5 | **One gradient spike makes a collapse** ([B-045](../../.claude/BUGS.md#b-045)). A step's gradient is thousands of times the usual size. Adam turns it into a jump of many learning rates, and the network lands in heavy trading. | 8 epochs from the 0.2-share band with `quantile_w`. With the gate at $\eta$ = 0.1, norms of 2 to 50, then 9,650 at epoch 4 step 8. The validation loss goes 5.14, 5.33, 6.70, then 16.93, and the mean costs from <span>$</span>1.9 to <span>$</span>4.9. Without the gate, no spike: 5.33, 5.21, 5.11, **5.02**, 5.11, 5.03, 5.16, 5.09. Round 3's collapses had spikes of up to 1e16. |
+
+**Source.** `artifacts/runs/freeze_probe/freeze_probe.py` (about 1 min per variant and epoch, from the project root: `python artifacts/runs/freeze_probe/freeze_probe.py <variants> <epochs> <schedule epochs>`), with its outputs `artifacts/runs/freeze_probe/probe1.txt` (R1 to R4, 3 epochs) and `artifacts/runs/freeze_probe/probe2.txt` (R5, 8 epochs, schedule over 80). The probe predates the fixes below and runs the code of its time.
+
+### Why the gate's gradient exploded
+
+The gate writes the position after a date as $\delta_k = \delta_{k-1} + g_k (\tau_k - \delta_{k-1})$, with $g_k$ exact forward and the slope of $\mathrm{sigmoid}(d_k/\eta)$ backward ([The gate](#the-gate)). Call $p_k = \tau_k - \delta_{k-1}$ the planned trade. On a date where the band holds, $g_k$ = 0 forward, so the derivative of the new position in the held one is
+
+$$
+\large \frac{\partial \delta_k}{\partial \delta_{k-1}} = 1 + p_k \thinspace \frac{\mathrm{sigmoid}'(d_k/\eta)}{\eta} \thinspace \frac{\partial d_k}{\partial \delta_{k-1}}
+$$
+
+The gradient on an early position is the product of these factors over every date held since. A product of hundreds of numbers is stable only if each is close to 1, and these are not:
+- **The planned trade points to the nearest edge.** Then the second term is positive and the factor is above 1. This happens whenever delta sits close to an edge, since the target lies between the position and delta. On the worst path of R5's spike, the band's upper half-width had shrunk to about 0. The factor was 1.11 on about 200 held dates, and that one path's gradient norm was 2.4e7.
+- **The planned trade points away from it.** Then the factor is below 1, and below −1 once $\lvert p_k \rvert > 8\eta$, since $\mathrm{sigmoid}'$ is at most 1/4. A target at $\rho$ = 0.5 reaches that easily at $\eta$ = 0.01. That is R3.
+
+The factor's size by case, at $\eta$ = 0.01 and $\rho$ = 0.5, for a position held 300 times in the band of `tests/unit/test_trades.py`:
+
+| Case | Factor per held date, before | Gradient after 300 held dates, before | After the fix |
+|---|--:|--:|--:|
+| Delta on the upper edge, position 0.02 below it | 1.10 | 1.0e13 | 1 |
+| Delta inside, position 0.001 below the upper edge | 0.26 | 4.5e-174 | 1 |
+
+**How it was found.** I replayed the 80-epoch probe to the spike's batch and recomputed its gradient with one path cut at a time. As is, the norm was 9,649. With the gate's slope in the position cut it was 11.9, with the network's reading of the held position cut 9,444, and with the gate's slope in the cost cut 10,160. A floor on $\eta$ of $\lvert p_k \rvert / 8$ or $/4$, which bounds the second term, left it at 9,649: no bound on that term stops a factor of 1.1 from compounding.
+
+**The fix.** In the position, the gate's slope reads the held position as a constant: $d_k$ is computed from a detached $\delta_{k-1}$ there. The slope still reaches the band's edges and the target, so the position still tells the edges that a trade was close. The factor above becomes exactly 1. The cost keeps the full slope, held position included. A cost is charged once per date, so that slope adds to the gradient instead of multiplying it. It is also the path by which a fee saved later reaches the earlier choices, the reason the gate exists. On the spike's batch the norm falls from 9,649 to 126. What is left is the gate's direct slope in the edges, summed over the dates, which the spike guard below clips.
+
+**A second path, through the network.** The network reads the held position as one of its inputs, so its edges move with it, and through the gate's slope so does the next position. That puts a factor $1 + p_k \thinspace \mathrm{sigmoid}'(d_k/\eta)/\eta \cdot (-\partial e_k/\partial \delta_{k-1})$ back on every held date, with $e_k$ the nearest edge. It is harmless while the edges barely react to the position, and the first confirmation run at $\eta$ = 0.1 trained well for 29 epochs. Then the product overflowed: every layer's largest gradient was 1e32 to 4e33, and every later step was skipped ([B-050](../../.claude/BUGS.md#b-050)). So the network now reads the held position as a feature without a gradient through it. On every date the new position depends on the held one with a slope of exactly 1, on a held date, or 0, on a trade. Nothing can compound along the path, whatever the network learns. At the state where the norm overflowed, it is 241 after the fix.
+
+### The new training step
+
+```mermaid
+flowchart TB
+    START["Start: a constant band of the tuned half-width<br/>(best band_hedge on the training bank)"]
+    BATCH["A full batch of 4,096 paths<br/>(n // batch_size per epoch, reshuffled)"]
+    HEDGE["Hedge it through hedge_pnl<br/>(a held position passes its gradient on with a slope of exactly 1)"]
+    W["w = the batch loss's 95% quantile, detached"]
+    LOSS["cvar_loss(pnl, w, alpha)<br/>gradient = the mean over the tail paths"]
+    BACK["backward: the gradient norm"]
+    GUARD{"Spike guard"}
+    SKIP["skip the step, count it"]
+    CLIP["clip to 5 x the median<br/>of the last 50 kept norms"]
+    ADAM["Adam step, constant lr"]
+    START --> BATCH --> HEDGE --> W --> LOSS --> BACK --> GUARD
+    GUARD -- "not finite" --> SKIP
+    GUARD -- "above the cap (from the 20th kept step)" --> CLIP --> ADAM
+    GUARD -- "otherwise" --> ADAM
+    ADAM --> BATCH
+```
+
+### Each fix and why it works
+
+**The threshold is the batch's quantile (R1).** At every step $w$ is set to the 95% quantile of the batch's losses, detached, and the step lowers $w + \mathbb{E}[(L - w)^+]/(1 - \alpha)$ at that $w$. The Rockafellar-Uryasev form has its minimum in $w$ at the VaR, so its slope in $w$ is 0 there, and leaving $w$ out of the gradient loses nothing. What remains is the slope of the tail term, $\mathbb{E}[\nabla L \cdot \mathbb{1}(L > w)]/(1 - \alpha)$: the mean gradient of the tail paths, the gradient of the batch's CVaR. The tail always holds the batch's worst 5%, about 205 paths, however fast the loss falls. A learned $w$ has nothing to add, so it is gone, with its learning rate and its start on the first batch. Validation still scores the exact CVaR.
+
+**The start is the best constant band (R2).** Before the first step, `band_hedge` is tuned on the training bank under the run's costs and risk, over the test's grid of half-widths, and both band outputs start at the best one. The validation bank stays out of it. On the round 1 banks that is 0.1 shares under the fee and 0.075 under 1% alone. The tuned band trades to its edge, so with `--learn_target` and a starting $\rho$ the untrained network is that band only approximately. Epoch 0 is then the best constant band, and since the best epoch is kept, a run never returns a network worse than it on validation. The network still starts with the same band for every input. Training only has to learn where a band should differ from the constant one, which is a small change, not a 30-fold widening. `--init_half_width` sets a width by hand instead.
+
+**A held date passes the gradient on unchanged (R3).** Above: the gate's slope in the position, and the network's reading of the position, both treat the held position as a constant.
+
+**A spike guard stands before Adam (R5).** Adam divides each step by the square root of a running mean of squared gradients, its second moment. A gradient 1,000 times the usual size dominates that mean for hundreds of steps, which shrinks every later step to almost nothing, as in R3. The step that carries the spike is itself a jump of many learning rates in one direction, as in R5. So a step whose gradient norm is not finite is skipped, and from the 20th kept step on, a norm above 5 times the median of the last 50 kept steps is clipped to that level. A step with a zero gradient does not enter that median: with half the window at 0, the cap would be 0 and every later step clipped to nothing ([B-051](../../.claude/BUGS.md#b-051)). A cap relative to the run's own median needs no setting per cost, unlike round 3's fixed cap of 5.67, which was set from one run.
+
+| Guard constant | Value | Why |
+|---|---|---|
+| `GUARD_WINDOW` | 50 kept steps | About 4 epochs of the full banks: long enough for a stable median, short enough to follow the norm as it falls during training. |
+| `GUARD_WARMUP` | 20 kept steps | The median of a handful of steps would clip normal steps. |
+| `GUARD_FACTOR` | 5 | The usual steps of a run vary by about 3 times around their median, and a spike is 1,000 to 1e16 times it. |
+
+**Full batches only (R4).** An epoch is `n // batch_size` full batches. The order is reshuffled every epoch, so the paths left out change from one epoch to the next.
+
+**A freeze shows.** The history counts, per epoch, the steps with a zero gradient (`zero_grad_steps`), the steps skipped (`skipped_steps`) and clipped (`clipped_steps`), and the share of tail paths that never held a share (`tail_never_hedged`, the signature of R1). The progress bar warns when an epoch has zero-gradient steps, and `train-hedge` prints a warning at the end.
+
+### What was removed, and why
+
+Each fix replaced a setting instead of adding one, and the settings that round 3 left untested went too. `HedgeTrainConfig` lost six fields and gained one, `init_half_width`.
+
+| Removed | What it was for | Why it went |
+|---|---|---|
+| `w_lr` | the learned threshold's Adam rate | $w$ is the batch's quantile. A learned $w$ lagged and emptied the tail (R1). |
+| `w_lr_decay` | its cosine decay | the same |
+| `lr_decay` | the network rate's cosine decay | Round 3's cosine had only taken `lr` to 0.0066-0.0095 when the runs collapsed, so it was never tested. The 8-epoch probe without the gate was stable at an almost constant 1e-2. A decay comes back only as its own measured step. |
+| `gate_decay` | narrowing $\eta$ by a cosine, to sharpen the gate late in training | No run showed it helps, and a narrow $\eta$ makes the gate's slope steeper. |
+| `grad_clip` | a fixed cap on the gradient norm | replaced by the spike guard, which needs no setting |
+| `init_logit` | the band's starting logit | replaced by `init_half_width`, a width in shares or `"tuned"` |
+
+The checkpoints of rounds 2 and 3 still load, and `test-hedge` still scores them: `HedgeTrainConfig.from_dict` drops the removed keys and reads `init_logit` as the half-width it started at. Their training is reproduced only by the code of its time, commit `20f7a85` (`git checkout 20f7a85`), and round 3's run script is kept as `notes/overnight_round3.ps1`.
+
+### The confirmation runs
+
+**Setting.** The round 1 banks, seed 1, 40 epochs at a constant `lr` of 1e-2, batches of 4,096, started at the tuned band (0.1 shares under the fee, 0.075 at 1%). The fee runs use a <span>$</span>0.05 fee on top of 1% at $\kappa$ = 0.003, with `--learn_target --init_rho 0.5`. Each network is scored on the test bank against bands tuned on the validation bank, trading to delta under the fee and to their edge at 1%, the stronger target in each case. The lead is the network's test CVaR minus Whalley-Wilmott's, with a paired bootstrap SE, so a positive lead means the network has the better tail.
+
+| Run | Best validation CVaR loss ($), epoch | Worst after epoch 10 ($) | Steps skipped / clipped | Test CVaR 95% ($) | Lead over Whalley-Wilmott ($) | Trades per path | $\rho$ on trades, median (q10 to q90) | Pass |
+|---|---|--:|---|--:|---|--:|---|---|
+| Fee, gate $\eta$ = 0.1 | 4.674, epoch 35 | 4.900 | 0 / 1 | −4.688 | +1.64 ± 0.05 | 7.9 | 0.52 (0.37 to 0.85) | yes |
+| Fee, gate $\eta$ = 0.01 | 5.577, epoch 12 | 6.681 | 0 / 1 | −5.657 | +0.67 ± 0.04 | 18.5 | 0.62 (0.33 to 0.71) | no, too noisy late |
+| Fee, no gate | 4.860, epoch 12 | 5.146 | 0 / 0 | −4.904 | +1.43 ± 0.05 | 9.3 | 0.51 (0.43 to 0.73) | yes |
+| 1% only | 3.636, epoch 30 | 3.705 | 0 / 2 | −3.666 | +0.95 ± 0.03 | 47.4 | 0.009 (0.007 to 0.048) | yes |
+
+Under the fee, Whalley-Wilmott trading to delta scores −6.330 on the test bank, and the fixed band −6.554. At 1%, Whalley-Wilmott trading to its edge scores −4.613. No run had a zero-gradient step. Every fee run's best is below round 3's best fee network, 5.70.
+
+**Source.** `notes/overnight_experiments.ps1` (about 50 min) wrote `artifacts/runs/confirm_stable/` (histories in `artifacts/runs/confirm_stable/hist/`, reports in `artifacts/runs/confirm_stable/report/`, one pass line per run in `artifacts/runs/confirm_stable/status.txt`, from `notes/confirm_check.py`). The SEs and $\rho$ come from `artifacts/runs/confirm_stable/rho_and_se.py` (about 5 min), output in `artifacts/runs/confirm_stable/rho_and_se.txt`.
+
+**What the table shows.**
+- **No fee run collapses or freezes.** Round 3's best fee arm scored −5.948 on the test bank, with a lead of +0.38. The gate at $\eta$ = 0.1 scores −4.688, a lead of +1.64, with costs of <span>$</span>1.86 per path against Whalley-Wilmott's <span>$</span>2.16. Without the gate the network is close behind, at +1.43. At 1% the network matches round 3 (−3.655 then, −3.666 now).
+- **$\eta$ = 0.01 is too narrow.** Its gradient never blows up, but the validation loss swings by up to <span>$</span>0.8 from one epoch to the next all run long. It is dropped from round 4's grid of $\eta$. It trades 18.5 times per path, more than twice the others. A narrow gate gives a gradient only to positions within a few hundredths of a share of an edge, so each batch sees a few large, noisy contributions.
+- **$\rho$ moves the right way at 1%, but not clearly under the fee.** At 1%, $\rho$ starts at 0.006 and stays near 0, as it should. Under the fee it started at 0.5 and its median is still 0.51 to 0.62, with the gate as without it. The gate has not yet shown that it teaches $\rho$ ([B-046](../../.claude/BUGS.md#b-046-the-fee-trained-network-never-learns-its-target-output) stays open).
+- **One seed only.** The gate at $\eta$ = 0.1 beats no gate by 0.22 on the test bank, but seed-to-seed spread in round 3 was about <span>$</span>0.3, so round 4's seeds decide it.
+
+**A first round failed, and found [B-050](../../.claude/BUGS.md#b-050).** In the first round (`artifacts/runs/confirm_stable/v1`), before the network's position input was detached, the gated run at $\eta$ = 0.1 reached 4.719 at epoch 26, then had an infinite gradient on every step from epoch 30 on. The other three runs passed or failed as in the table, within about <span>$</span>0.05.
 
 ## The building blocks
 
@@ -421,7 +552,7 @@ $$
 \large \mathrm{CVaR}_\alpha(L) = \min_w \left\lbrace  w + \frac{\mathbb{E}\big[(L - w)^+\big]}{1 - \alpha} \right\rbrace 
 $$
 
-and that the minimizing $w$ is the VaR. So training lowers this expression over the network and $w$ together, with no sort. $w$ is one extra trainable number with its own learning rate. In earlier experiments outside this repository (not re-run here), $w$ on the network's learning rate lagged far behind the true VaR, and the network did no better than delta. The training loop takes the two learning rates separately, so an experiment can check this. $w$ starts at the VaR of the untrained network's loss on the first training batch, so it begins near its optimum.
+and that the minimizing $w$ is the VaR. So each training step sets $w$ to the VaR of the batch's losses and lowers the expression at that $w$. Its gradient is then the mean gradient of the batch's tail paths ([Each fix and why it works](#each-fix-and-why-it-works)). Until the fee runs, $w$ was a trainable number with its own learning rate. Under a fee it lagged behind a loss falling by dollars per epoch, emptied the tail and froze the network ([B-043](../../.claude/BUGS.md#b-043)).
 
 **A fractional tail counts the edge path for its share.** With $n$ paths the tail holds $(1 - \alpha) n$ of them, which is often not a whole number. Rounding up to a whole number of paths, as the legacy metric did, makes the reported CVaR differ from the minimum of the training form by up to one path's share. Counting the edge path for the fraction inside the tail makes the two equal at every batch size. When the tail is a whole number of paths, as with 2,000 paths at 95%, both definitions give the plain average of the worst ones.
 

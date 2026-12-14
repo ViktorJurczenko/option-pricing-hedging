@@ -1,35 +1,47 @@
 """Train the band network by Deep Hedging: minimize a risk measure of the terminal P&L by backpropagation.
 
-Each step draws a batch of scenarios from the training bank, hedges them with the network through `hedge_pnl`
-and lowers a risk measure of the batch's P&Ls (`risk.py`) by Adam. The gradient flows through every hedge date
-of every path, so the objective is the metric the hedger is judged on, with no critic and no reward shaping
-(`docs/results/hedging-training.md`, "Deep Hedging instead of SAC").
+Each step draws a full batch of scenarios from the training bank, hedges them with the network through
+`hedge_pnl` and lowers a risk measure of the batch's P&Ls (`risk.py`) by Adam. The gradient flows through every
+hedge date of every path, so the objective is the metric the hedger is judged on, with no critic and no reward
+shaping (`docs/results/hedging-training.md`, "Deep Hedging instead of SAC").
 
 The objectives:
-- `cvar`: the Rockafellar-Uryasev form `cvar_loss(pnl, w, alpha)`, minimized over the network and the threshold
-  `w` together. `w` has its own learning rate, so an experiment can check that it needs one.
+- `cvar`: the Rockafellar-Uryasev form `cvar_loss(pnl, w, alpha)` with `w` the batch loss's `alpha`-quantile,
+  taken afresh at every step. At that `w` the form's slope in `w` is 0, so its gradient is the batch's CVaR
+  gradient, and the tail always holds `ceil((1 - alpha) B)` paths. A learned `w` lagged behind a loss falling by
+  dollars per epoch, emptied the tail and froze the network (.claude/BUGS.md, B-043).
 - `entropic` and `variance`: `RiskMeasure.loss` directly.
 
-Each rate can decay by a cosine over the run (`cosine_decay`), and the network's gradient norm can be clipped.
-With a `gate_width`, the band's trade decision is straight-through (`trades.band_trade`), so a fee saved on a
-later date reaches the network's earlier choices (BUGS.md B-046). Its width can decay by a cosine too.
-At a constant rate, fee-trained networks collapse a few epochs after the CVaR threshold reaches its level
-(BUGS.md B-045). A decaying rate keeps `w` fast early, so it does not freeze (B-043), and both slow late.
+The network starts at the best constant band (`init_half_width="tuned"`): a band of the tuned half-width,
+tuned on the training bank under the run's costs and risk. The tuned band trades to its edge, so with a
+target (`init_rho`) the start is that band's width, not the best band for the network's own trades. Started at
+the delta hedge instead, a fee-trained network first had to widen its band about 30 times, the violent phase
+where it froze or overshot.
+
+A spike guard stands between the gradient and Adam: a step whose gradient norm is not finite is skipped, and
+from the 20th kept step on the norm is clipped at 5 times the median of the last 50 kept steps with a nonzero
+gradient. One spike fills Adam's
+second moment and throws the network into heavy trading (.claude/BUGS.md, B-045). Every step uses a full batch,
+so no epoch ends on a small, noisy one (B-049). The rate and the gate's width are constant.
+The section "Stable training under a fee" of `docs/results/hedging-training.md` explains each choice.
 
 After every epoch the network hedges the validation bank (`hedge_bank`) and is scored by the same risk measure,
-computed exactly (`RiskMeasure.loss`: for CVaR, `-cvar(pnl, alpha)`, not the training form with the current `w`). The best epoch is kept. The untrained
-network, the delta hedge to within its initial band, is scored first as epoch 0, so training never returns a
-network that hedges worse than delta on validation.
+computed exactly (`RiskMeasure.loss`: for CVaR, `-cvar(pnl, alpha)`). The best epoch is kept. The untrained
+network, the constant band it starts at, is scored first as epoch 0, so training never returns a network that
+hedges worse than that band on validation.
 """
 
 import math
 import os
+import statistics
+from collections import deque
 from dataclasses import asdict, dataclass, field
 from typing import NamedTuple
 
 import torch
 from tqdm import tqdm
 
+from optionpricing.hedging.baselines import band_hedge
 from optionpricing.hedging.pnl import HedgeSettings
 from optionpricing.hedging.risk import RiskMeasure, cvar_loss
 from optionpricing.ml.hedging.hedge_dataset import HedgeDataset, hedge_bank, hedge_batch
@@ -41,85 +53,104 @@ from optionpricing.ml.hedging.hedge_model import (
     network_hedger,
 )
 
-# The defaults of `HedgeTrainConfig`. The network size, activation and learning rates are starting points, each to
+# The defaults of `HedgeTrainConfig`. The network size, activation and learning rate are starting points, each to
 # be set by a check on the full banks.
 DEPTH = 4
 WIDTH = 32  # 4 x 32, the network size of Imaki et al.'s band network
-INIT_LOGIT = -5.0  # untrained half-width softplus(-5) = 0.0067 shares
 ACTIVATION = "silu"  # any key of ACTIVATIONS trains the band
 EPOCHS = 50
 # ~200 paths in a 95% tail (docs/results/hedging-training.md, "Deep Hedging instead of SAC")
 BATCH_SIZE = 4096
 # the best of 1e-3, 3e-3 and 1e-2 on the full banks (docs/results/hedging-results.md, "Learning rates")
 LR = 1e-2
-# w lives in dollars and must track the batch's VaR as the policy changes. Rates up to 30x faster scored the same
-# at a 1% cost (docs/results/hedging-results.md, "Learning rates").
-W_LR = 1e-2
 SEED = 42  # the repo's usual seed
+# The narrowest starting half-width, in shares: softplus(-5), the delta hedge to within 0.0067 shares. A tuned
+# width of 0 (no cost) starts here, since softplus never reaches 0.
+MIN_HALF_WIDTH = math.log1p(math.exp(-5.0))
+
+# The spike guard. The thresholds are generous on purpose: they only need to catch a spike, which is 1,000 to
+# 1e16 times the usual norm (docs/results/hedging-training.md, "Stable training under a fee").
+GUARD_WINDOW = 50  # kept steps the median is taken over, about 4 epochs of the full banks
+GUARD_WARMUP = 20  # kept steps before clipping starts, so the median is not that of a handful of steps
+GUARD_FACTOR = 5.0  # the clip, in medians: the usual steps of a run vary by about 3x around their median
+
+# Half-widths above this would overflow `expm1` when mapped to the network's logit, in shares. A band this wide
+# never trades at all, so no real start comes near it.
+MAX_HALF_WIDTH = 700.0
+
+# Settings of older configs that no longer exist (docs/results/hedging-training.md, "What was removed").
+# `init_logit` maps to `init_half_width`; the others are dropped.
+REMOVED_SETTINGS = ("w_lr", "w_lr_decay", "lr_decay", "gate_decay", "grad_clip", "init_logit")
 
 
-def cosine_decay(step: int, total_steps: int, final_fraction: float) -> float:
-    """The factor a learning rate is multiplied by at `step`: a cosine from 1 at step 0 to `final_fraction` at the
-    last step, `total_steps - 1`.
-
-    `final_fraction` = 1 keeps the rate constant. A run of one step uses the full rate.
+def spike_cap(recent_norms) -> float | None:
+    """The norm a step's gradient is clipped to, given the norms of the last kept steps: `GUARD_FACTOR` times
+    their median once there are `GUARD_WARMUP` of them, else None (no clip yet).
 
     Args:
-        step: the step, from 0 to `total_steps - 1`.
-        total_steps: the run's number of steps, >= 1.
-        final_fraction: the last step's factor, in (0, 1].
-
-    Raises:
-        ValueError: if `total_steps` < 1 or `step` is outside `[0, total_steps)`.
+        recent_norms: the gradient norms of the last kept steps with a nonzero gradient, at most `GUARD_WINDOW` of
+            them, all finite and positive. A zero norm is left out: with half the window at 0, the cap would be 0
+            and every later step clipped to nothing (.claude/BUGS.md, B-051).
     """
-    if total_steps < 1 or not 0 <= step < total_steps:
-        raise ValueError(f"step must be in [0, total_steps) with total_steps >= 1, got {step} and {total_steps}")
-    progress = step / max(total_steps - 1, 1)
-    return final_fraction + (1 - final_fraction) * 0.5 * (1 + math.cos(math.pi * progress))
+    if len(recent_norms) < GUARD_WARMUP:
+        return None
+    return GUARD_FACTOR * statistics.median(recent_norms)
+
+
+def tuned_half_width(dataset: HedgeDataset, hedging: HedgeSettings, risk: RiskMeasure, batch_size: int) -> float:
+    """The half-width of the best constant band (`band_hedge`, trading to its edge) on `dataset`, at `hedging` and
+    by `risk`, over the test's grid of widths. At least `MIN_HALF_WIDTH`.
+
+    Args:
+        dataset: the bank tuned on, the training bank, so the validation bank stays out of training.
+        hedging: how the hedges are booked.
+        risk: the measure the band is tuned by.
+        batch_size: scenarios hedged at a time. It only affects speed and memory.
+    """
+    # imported here: hedge_evaluation imports this module for its defaults
+    from optionpricing.ml.hedging.hedge_evaluation import BAND_WIDTHS, EvalConfig, tune_baseline
+
+    config = EvalConfig(hedging=hedging, risk=risk, batch_size=batch_size)
+    best, _ = tune_baseline(band_hedge, BAND_WIDTHS, dataset, config)
+    return max(best, MIN_HALF_WIDTH)
 
 
 @dataclass(frozen=True)
 class HedgeTrainConfig:
     """Everything a training run depends on: a run is reproduced from its config and its two banks.
 
-    Network: `depth`, `width`, `init_logit`, `activation`, `learn_target`, `rho_max`, `init_rho` (`BandNetwork`'s
-    arguments) and `boundary_input` (the distance to the exercise boundary as an 8th input).
-    Gate: `gate_width`, the `η` of `band_trade` at the first step, None for the hard decision. `gate_decay` is
-    the fraction of it left at the last step, reached by a cosine like the rates.
+    Network: `depth`, `width`, `activation`, `learn_target`, `rho_max`, `init_rho` (`BandNetwork`'s arguments)
+    and `boundary_input` (the distance to the exercise boundary as an 8th input).
+    `init_half_width`: the band's half-width on both sides at the start, in shares, or `"tuned"` for the best
+    constant band on the training bank (`tuned_half_width`). That band trades to its edge, so with `init_rho` set
+    it is a good start, not the best one.
+    Gate: `gate_width`, the `η` of `band_trade`, None for the hard decision.
     `hedging`: how the training hedges are booked (`HedgeSettings`), the same type the test's `EvalConfig` holds.
     `risk`: the objective (`RiskMeasure`), which is also the validation score.
     Optimization: `epochs` (full passes over the training bank), `batch_size` (scenarios per step; CVaR is a
-    property of the batch's tail, so batches are large), `lr` (the network's Adam rate) and `w_lr` (the CVaR
-    threshold's). `lr_decay` and `w_lr_decay` are the fractions of each rate left at the last step, reached by a
-    cosine (`cosine_decay`). 1 keeps a rate constant. `grad_clip` caps the norm of the network's gradient at
-    each step (not `w`'s). None does not clip.
+    property of the batch's tail, so batches are large) and `lr` (Adam's rate, constant).
     `seed`: seeds the weights' initialization and the batch order.
 
     Raises:
-        ValueError: for an unknown activation, a non-positive size, count or learning rate, a decay outside
-            (0, 1], a `grad_clip` or `gate_width` that is not positive and finite, or `rho_max`, `init_rho`
-            out of range. `HedgeSettings` and `RiskMeasure` check their own fields.
+        ValueError: for an unknown activation, a non-positive size, count or learning rate, an `init_half_width`
+            that is neither `"tuned"` nor a number in (0, `MAX_HALF_WIDTH`] (a bool is not a number here), a `gate_width` that is not positive and finite, or
+            `rho_max`, `init_rho` out of range. `HedgeSettings` and `RiskMeasure` check their own fields.
     """
 
     depth: int = DEPTH
     width: int = WIDTH
-    init_logit: float = INIT_LOGIT
     activation: str = ACTIVATION
     learn_target: bool = False
     rho_max: float = RHO_MAX
     init_rho: float | None = None
     boundary_input: bool = False
+    init_half_width: float | str = "tuned"
     gate_width: float | None = None
-    gate_decay: float = 1.0
     hedging: HedgeSettings = field(default_factory=HedgeSettings)
     risk: RiskMeasure = field(default_factory=RiskMeasure)
     epochs: int = EPOCHS
     batch_size: int = BATCH_SIZE
     lr: float = LR
-    w_lr: float = W_LR
-    lr_decay: float = 1.0
-    w_lr_decay: float = 1.0
-    grad_clip: float | None = None
     seed: int = SEED
 
     def __post_init__(self):
@@ -128,18 +159,15 @@ class HedgeTrainConfig:
         for name in ("depth", "width", "epochs", "batch_size"):
             if getattr(self, name) < 1:
                 raise ValueError(f"{name} must be >= 1, got {getattr(self, name)}")
-        for name in ("lr", "w_lr"):
-            value = getattr(self, name)
-            if not (value > 0 and math.isfinite(value)):
-                raise ValueError(f"{name} must be positive and finite, got {value}")
-        for name in ("lr_decay", "w_lr_decay", "gate_decay"):
-            value = getattr(self, name)
-            if not 0 < value <= 1:
-                raise ValueError(f"{name} must be in (0, 1], got {value}")
-        for name in ("grad_clip", "gate_width"):
-            value = getattr(self, name)
-            if value is not None and not (value > 0 and math.isfinite(value)):
-                raise ValueError(f"{name} must be None or positive and finite, got {value}")
+        if not (self.lr > 0 and math.isfinite(self.lr)):
+            raise ValueError(f"lr must be positive and finite, got {self.lr}")
+        width = self.init_half_width
+        # a bool is an int to Python, so True would silently start at a 1-share band (.claude/BUGS.md, B-052)
+        is_number = isinstance(width, (int, float)) and not isinstance(width, bool)
+        if width != "tuned" and not (is_number and 0 < width <= MAX_HALF_WIDTH):
+            raise ValueError(f"init_half_width must be 'tuned' or in (0, {MAX_HALF_WIDTH}] shares, got {width!r}")
+        if self.gate_width is not None and not (self.gate_width > 0 and math.isfinite(self.gate_width)):
+            raise ValueError(f"gate_width must be None or positive and finite, got {self.gate_width}")
         if not 0 < self.rho_max <= 1:
             raise ValueError(f"rho_max must be in (0, 1], got {self.rho_max}")
         if self.init_rho is not None and not 0 < self.init_rho < self.rho_max:
@@ -147,7 +175,17 @@ class HedgeTrainConfig:
 
     @classmethod
     def from_dict(cls, values: dict) -> "HedgeTrainConfig":
-        """Rebuild a config from `dataclasses.asdict(config)`, as a checkpoint stores it."""
+        """Rebuild a config from `dataclasses.asdict(config)`, as a checkpoint stores it.
+
+        An older config's `REMOVED_SETTINGS` are dropped, and its `init_logit` becomes the half-width it started
+        at, `softplus(init_logit)`, so its checkpoint still loads and `test-hedge` still scores it. Its training
+        is reproduced only by the code of its time (git history).
+        """
+        values = dict(values)
+        if "init_logit" in values and "init_half_width" not in values:
+            values["init_half_width"] = math.log1p(math.exp(values["init_logit"]))
+        for name in REMOVED_SETTINGS:
+            values.pop(name, None)
         return cls(**{**values, "hedging": HedgeSettings(**values["hedging"]), "risk": RiskMeasure(**values["risk"])})
 
 
@@ -158,17 +196,21 @@ class TrainReport(NamedTuple):
         model: the best network on validation, on the CPU.
         history: one dict per epoch, epoch 0 being the untrained network: `epoch`, `train_loss` (the mean
             training objective of the epoch's steps, NaN at epoch 0), `valid_score` (the validation risk, lower
-            is better), `valid_mean_pnl`, `valid_mean_costs`, `w` (the CVaR threshold, NaN for the other
-            objectives), `lr` and `w_lr` (the rates of the epoch's last step, `w_lr` NaN without CVaR), and
-            `grad_norm_mean` and `grad_norm_max` (the network's gradient norm over the epoch's steps, before
-            clipping), and `gate_width` (the gate's width at the epoch's end, NaN without a gate). The rates and
-            norms are NaN at epoch 0, and the norms in an epoch without a step.
+            is better), `valid_mean_pnl`, `valid_mean_costs`, `w` (the CVaR threshold of the epoch's last step,
+            NaN for the other objectives and at epoch 0), `grad_norm_mean` and `grad_norm_max` (the network's
+            gradient norm over the epoch's kept steps, before clipping; NaN at epoch 0 and in an epoch without a
+            kept step), and the guard's counts: `zero_grad_steps` (steps whose gradient was exactly 0),
+            `skipped_steps` (steps skipped for a non-finite gradient), `clipped_steps` (steps clipped by the
+            spike guard) and `tail_never_hedged` (the share of the CVaR tail's paths that never held a share,
+            over the epoch's steps; NaN without CVaR). The counts are 0 at epoch 0.
         best_epoch: the epoch whose network is returned, 0 if training never beat the untrained network.
+        init_half_width: the half-width the network started at, in shares, tuned or from the config.
     """
 
     model: BandNetwork
     history: list[dict]
     best_epoch: int
+    init_half_width: float
 
 
 @torch.no_grad()
@@ -191,9 +233,10 @@ def train_hedging_model(
     """Train a band network on a training bank, keeping the epoch that scores best on a validation bank.
 
     The banks come from `generate_hedge_dataset` with the same settings and distinct seeds (`check_compatible`).
-    The network standardizes its inputs with the training bank's statistics. For CVaR, `w` starts at the VaR of
-    the untrained network's loss on the first batch, so it begins near its optimum. A step whose batch has no
-    hedge date (every scenario exercised at once) has no gradient and is skipped.
+    The network standardizes its inputs with the training bank's statistics and starts as a constant band of
+    `config.init_half_width`. An epoch is `len(train) // batch_size` full batches (one batch of the whole bank
+    if it is smaller), in an order reshuffled every epoch. A step whose batch has no hedge date (every scenario
+    exercised at once) has no gradient and is passed over.
 
     Args:
         train_path: the training bank.
@@ -213,13 +256,16 @@ def train_hedging_model(
     train_data = HedgeDataset(train_path)
     valid_data = HedgeDataset(valid_path, reference=train_data.settings)
     mean, std = fit_feature_stats(train_data, config.boundary_input, config.batch_size)
+    half_width = config.init_half_width
+    if half_width == "tuned":
+        half_width = tuned_half_width(train_data, config.hedging, config.risk, config.batch_size)
     torch.manual_seed(config.seed)  # the weights' initialization
     model = BandNetwork(
         mean,
         std,
         config.depth,
         config.width,
-        config.init_logit,
+        math.log(math.expm1(half_width)),  # softplus of the logit is the half-width
         config.activation,
         config.learn_target,
         config.rho_max,
@@ -228,34 +274,28 @@ def train_hedging_model(
     )
     batch_order = torch.Generator().manual_seed(config.seed)
     hedger = network_hedger(model, config.boundary_input)
-
-    w = None
-    groups = [{"params": model.parameters(), "lr": config.lr}]
-    if config.risk.name == "cvar":
-        first = torch.randperm(len(train_data), generator=torch.Generator().manual_seed(config.seed))
-        with torch.no_grad():
-            loss = -hedge_batch(hedger, train_data, first[: config.batch_size], config.hedging).pnl
-        w = torch.nn.Parameter(torch.quantile(loss.to(torch.float64), config.risk.alpha).to(loss.dtype))
-        groups.append({"params": [w], "lr": config.w_lr})
-    optimizer = torch.optim.Adam(groups)
+    cvar_objective = config.risk.name == "cvar"
+    optimizer = torch.optim.Adam(model.parameters(), lr=config.lr)
+    params = list(model.parameters())
+    recent_norms = deque(maxlen=GUARD_WINDOW)
 
     def save():
         if checkpoint_path is not None:
             model.save(checkpoint_path, config=asdict(config), bank_settings=train_data.settings)
 
-    def record(epoch, train_loss, rates=(math.nan, math.nan), norms=()):
+    def record(epoch, train_loss, w=math.nan, norms=(), counts=None, tail_never_hedged=math.nan):
         metrics = _validate(model, valid_data, config)
+        counts = counts or {"zero_grad_steps": 0, "skipped_steps": 0, "clipped_steps": 0}
         history.append(
             {
                 "epoch": epoch,
                 "train_loss": train_loss,
                 **{f"valid_{k}": v for k, v in metrics.items()},
-                "w": math.nan if w is None else float(w.detach()),
-                "lr": rates[0],
-                "w_lr": rates[1],
+                "w": w,
                 "grad_norm_mean": sum(norms) / len(norms) if norms else math.nan,
                 "grad_norm_max": max(norms) if norms else math.nan,
-                "gate_width": math.nan if model.gate_width is None else model.gate_width,
+                **counts,
+                "tail_never_hedged": tail_never_hedged,
             }
         )
         return metrics["score"]
@@ -267,46 +307,59 @@ def train_hedging_model(
         save()
     else:
         best_score = math.inf  # any finite epoch replaces the non-finite start
-    steps_per_epoch = math.ceil(len(train_data) / config.batch_size)
-    total_steps = config.epochs * steps_per_epoch
-    params = list(model.parameters())
+    # full batches only: the remainder would be a small, noisy last step (.claude/BUGS.md, B-049)
+    steps_per_epoch = max(len(train_data) // config.batch_size, 1)
     bar = tqdm(range(1, config.epochs + 1), desc="Training hedger", unit="epoch")
     for epoch in bar:
         model.train()
         order = torch.randperm(len(train_data), generator=batch_order)
-        total, steps, norms, rates = 0.0, 0, [], (math.nan, math.nan)
+        total, steps, norms, w = 0.0, 0, [], math.nan
+        counts = {"zero_grad_steps": 0, "skipped_steps": 0, "clipped_steps": 0}
+        tail_paths, tail_flat = 0, 0
         for step in range(steps_per_epoch):
             idx = order[step * config.batch_size : (step + 1) * config.batch_size]
-            # the schedules count every step of the run, skipped ones too, so they end at their final fraction
-            at = (epoch - 1) * steps_per_epoch + step
-            if config.gate_width is not None:
-                model.gate_width = config.gate_width * cosine_decay(at, total_steps, config.gate_decay)
-            pnl = hedge_batch(hedger, train_data, idx, config.hedging).pnl
-            loss = cvar_loss(pnl, w, config.risk.alpha) if w is not None else config.risk.loss(pnl)
+            outcome = hedge_batch(hedger, train_data, idx, config.hedging)
+            pnl = outcome.pnl
             if not pnl.requires_grad:  # no hedge date in this batch: the network played no part
                 continue
-            optimizer.param_groups[0]["lr"] = config.lr * cosine_decay(at, total_steps, config.lr_decay)
-            if w is not None:
-                optimizer.param_groups[1]["lr"] = config.w_lr * cosine_decay(at, total_steps, config.w_lr_decay)
+            if cvar_objective:
+                with torch.no_grad():
+                    threshold = torch.quantile(-pnl.detach().to(torch.float64), config.risk.alpha).to(pnl.dtype)
+                    tail = -pnl.detach() > threshold
+                    tail_paths += int(tail.sum())
+                    tail_flat += int((tail & (outcome.positions.detach() == 0).all(dim=1)).sum())
+                loss, w = cvar_loss(pnl, threshold, config.risk.alpha), float(threshold)
+            else:
+                loss = config.risk.loss(pnl)
             optimizer.zero_grad()
             loss.backward()
-            grads = [p.grad for p in params if p.grad is not None]
-            norm = torch.nn.utils.get_total_norm(grads)
-            if config.grad_clip is not None:
-                torch.nn.utils.clip_grads_with_norm_(params, config.grad_clip, norm)
+            norm = float(torch.nn.utils.get_total_norm([p.grad for p in params if p.grad is not None]))
+            if not math.isfinite(norm):
+                counts["skipped_steps"] += 1
+                continue
+            counts["zero_grad_steps"] += norm == 0
+            cap = spike_cap(recent_norms)
+            if cap is not None and norm > cap:
+                torch.nn.utils.clip_grads_with_norm_(params, cap, torch.tensor(norm))
+                counts["clipped_steps"] += 1
+            if norm > 0:  # a zero would pull the median, and so the cap, toward 0 (.claude/BUGS.md, B-051)
+                recent_norms.append(norm)
             optimizer.step()
             total, steps = total + float(loss.detach()), steps + 1
-            norms.append(float(norm))
-            rates = tuple(g["lr"] for g in optimizer.param_groups) + (math.nan,) * (w is None)
+            norms.append(norm)
         model.eval()
-        score = record(epoch, total / steps if steps else math.nan, rates, norms)
+        never = tail_flat / tail_paths if tail_paths else math.nan
+        score = record(epoch, total / steps if steps else math.nan, w, norms, counts, never)
         if score < best_score:
             best_score, best_epoch = score, epoch
             best_state = {k: v.clone() for k, v in model.state_dict().items()}
             save()
-        bar.set_postfix(train=f"{history[-1]['train_loss']:.4f}", valid=f"{score:.4f}", best=f"{best_epoch}")
+        postfix = {"train": f"{history[-1]['train_loss']:.4f}", "valid": f"{score:.4f}", "best": f"{best_epoch}"}
+        if counts["zero_grad_steps"]:
+            postfix["warning"] = f"{counts['zero_grad_steps']} zero-gradient steps"
+        bar.set_postfix(postfix)
 
     if not math.isfinite(best_score):
         raise ValueError("the validation score was never finite: training diverged (try a lower lr)")
     model.load_state_dict(best_state)
-    return TrainReport(model, history, best_epoch)
+    return TrainReport(model, history, best_epoch, half_width)

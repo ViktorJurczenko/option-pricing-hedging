@@ -6,6 +6,7 @@ from them, so the CLI and the library never drift apart. The banks come from
 `python -m optionpricing.ml.hedging.generate_hedge_dataset` (`--split train` and `--split val`).
 """
 
+import argparse
 import json
 import time
 from dataclasses import asdict
@@ -20,6 +21,20 @@ CHECKPOINT_PATH = "artifacts/checkpoints/hedge_network.pth"
 TRAIN_PATH, VALID_PATH = "artifacts/data/hedge_train.npz", "artifacts/data/hedge_val.npz"
 # How a missing bank is made, for the error message.
 GENERATE = "python -m optionpricing.ml.hedging.generate_hedge_dataset --split {split}"
+
+
+def half_width(text: str) -> float | str:
+    """`--init_half_width`'s type: `"tuned"` as is, anything else as a float (`HedgeTrainConfig` checks its range).
+
+    Raises:
+        argparse.ArgumentTypeError: if `text` is neither `"tuned"` nor a number.
+    """
+    if text == "tuned":
+        return text
+    try:
+        return float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"expected 'tuned' or a number of shares, got {text!r}") from None
 
 
 def add_arguments(parser):
@@ -48,10 +63,11 @@ def add_arguments(parser):
     group.add_argument("--depth", default=defaults.depth, type=int, help="Hidden layers.")
     group.add_argument("--width", default=defaults.width, type=int, help="Units per hidden layer.")
     group.add_argument(
-        "--init_logit",
-        default=defaults.init_logit,
-        type=float,
-        help="Initial pre-softplus half-width of the band: the untrained network is the delta hedge within it.",
+        "--init_half_width",
+        default=defaults.init_half_width,
+        type=half_width,
+        help="The band's half-width on both sides at the start, in shares, or 'tuned' for the best constant band "
+        "on the training bank under the run's costs. Default: tuned.",
     )
     group.add_argument(
         "--activation", default=defaults.activation, choices=sorted(ACTIVATIONS), help="Hidden-layer activation."
@@ -83,12 +99,6 @@ def add_arguments(parser):
         help="Width in shares of the straight-through gate on the trade decision, so a fee saved on a later date "
         "reaches the network's gradient. Default: the hard decision, with the fee's gradient on the trade size.",
     )
-    group.add_argument(
-        "--gate_decay",
-        default=defaults.gate_decay,
-        type=float,
-        help="Fraction of --gate_width left at the last step, reached by a cosine. 1 keeps it constant.",
-    )
     add_settings_arguments(parser, inherit=False)
     group = parser.add_argument_group("optimization")
     group.add_argument("--epochs", default=defaults.epochs, type=int, help="Full passes over the training bank.")
@@ -98,28 +108,7 @@ def add_arguments(parser):
         type=int,
         help="Scenarios per Adam step. CVaR is a property of the batch's tail, so batches are large.",
     )
-    group.add_argument("--lr", default=defaults.lr, type=float, help="The network's Adam learning rate.")
-    group.add_argument(
-        "--w_lr", default=defaults.w_lr, type=float, help="The CVaR threshold's Adam learning rate (--risk cvar)."
-    )
-    group.add_argument(
-        "--lr_decay",
-        default=defaults.lr_decay,
-        type=float,
-        help="Fraction of --lr left at the last step, reached by a cosine. 1 keeps it constant.",
-    )
-    group.add_argument(
-        "--w_lr_decay",
-        default=defaults.w_lr_decay,
-        type=float,
-        help="Fraction of --w_lr left at the last step, reached by a cosine. 1 keeps it constant.",
-    )
-    group.add_argument(
-        "--grad_clip",
-        default=defaults.grad_clip,
-        type=float,
-        help="Cap on the norm of the network's gradient at each step. Default: no clipping.",
-    )
+    group.add_argument("--lr", default=defaults.lr, type=float, help="The network's Adam learning rate, constant.")
     group.add_argument(
         "--seed", default=defaults.seed, type=int, help="Seeds the weights' initialization and the batch order."
     )
@@ -135,21 +124,16 @@ def train_config(args) -> HedgeTrainConfig:
     names = (
         "depth",
         "width",
-        "init_logit",
+        "init_half_width",
         "activation",
         "learn_target",
         "rho_max",
         "init_rho",
         "boundary_input",
         "gate_width",
-        "gate_decay",
         "epochs",
         "batch_size",
         "lr",
-        "w_lr",
-        "lr_decay",
-        "w_lr_decay",
-        "grad_clip",
     )
     return HedgeTrainConfig(**{name: getattr(args, name) for name in names}, hedging=hedging, risk=risk, seed=args.seed)
 
@@ -182,7 +166,16 @@ def run(args):
         f"Best epoch {report.best_epoch} of {config.epochs}: validation {describe_score(config.risk, best['valid_score'])}, "
         f"mean P&L {best['valid_mean_pnl']:+.4f} $, mean costs {best['valid_mean_costs']:.4f} $"
     )
-    print(f"  untrained network (delta within its initial band): {describe_score(config.risk, start['valid_score'])}")
+    print(
+        f"  untrained network (a band of {report.init_half_width:.4f} shares): "
+        f"{describe_score(config.risk, start['valid_score'])}"
+    )
+    stalled = {name: sum(h[name] for h in report.history) for name in ("zero_grad_steps", "skipped_steps")}
+    if any(stalled.values()):
+        print(
+            f"  Warning: {stalled['zero_grad_steps']} steps had a zero gradient and {stalled['skipped_steps']} were "
+            "skipped for a non-finite one (see the history)."
+        )
     if report.best_epoch == 0:
         print("  Training never beat the untrained network: the checkpoint is the untrained one.")
     if args.history_path is not None:

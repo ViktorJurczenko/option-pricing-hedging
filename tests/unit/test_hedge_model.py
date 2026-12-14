@@ -397,6 +397,43 @@ def test_with_the_gate_a_held_position_near_an_edge_sends_gradient_to_the_band()
     assert grad[1] == 0  # the upper edge is far: max() picks the lower side
 
 
+def test_a_held_position_passes_its_gradient_on_unchanged_even_when_the_band_reads_it():
+    # B-050: the network reads the held position, so its edges moved with it, and through the gate's slope each
+    # held date multiplied the gradient on the position by a factor away from 1. Over hundreds of dates a fee run
+    # reached norms of 1e33, then inf. The position is now read without a gradient: after 300 held dates the
+    # first position's gradient is exactly 1, however strongly the band reacts to the position.
+    torch.manual_seed(0)
+    model = make_network(learn_target=True, init_rho=0.5, gate_width=0.1, init_logit=math.log(math.expm1(0.1)))
+    with torch.no_grad():
+        model.net[0].weight[:, -1] = 5.0  # every hidden unit reads the position strongly
+        model.net[-1].weight.normal_(0, 0.2, generator=torch.Generator().manual_seed(1))
+    x = one_date(n=1, delta=-0.4)
+    start = torch.tensor([-0.42], dtype=torch.float64, requires_grad=True)
+    position = start
+    for _ in range(300):
+        trade = model(x, position)
+        assert trade.indicator.item() == 0  # held every date
+        position = trade.position
+    position.sum().backward()
+    assert start.grad.item() == 1.0
+
+
+def test_a_trade_cuts_the_gradient_on_the_held_position_but_still_trains_the_band():
+    # The other half of B-050's fix: on a trade the new position is the network's target, which does not depend on
+    # the position held, so the slope is exactly 0. The training gradient is then a truncated one (it ignores how
+    # the edges react to the position), but the band and the target still get a finite, nonzero gradient.
+    torch.manual_seed(0)
+    model = make_network(learn_target=True, init_rho=0.5, gate_width=0.1, init_logit=math.log(math.expm1(0.1)))
+    x = one_date(n=1, delta=-0.4)
+    start = torch.tensor([0.3], dtype=torch.float64, requires_grad=True)  # far above the band around -0.4
+    trade = model(x, start)
+    assert trade.indicator.item() == 1  # a trade
+    trade.position.sum().backward()
+    assert start.grad.item() == 0.0
+    grads = torch.cat([p.grad.flatten() for p in model.parameters() if p.grad is not None])
+    assert torch.isfinite(grads).all() and grads.abs().sum() > 0
+
+
 def test_the_gate_width_setter_validates_and_the_width_is_not_saved(tmp_path):
     # the width is a training setting: a loaded network books positions as a bare policy, with no gate
     model = target_network()

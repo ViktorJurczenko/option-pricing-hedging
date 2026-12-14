@@ -49,45 +49,37 @@ def no_call(name):
 
 # train-hedge
 
+GUARD_COUNTS = {"zero_grad_steps": 0, "skipped_steps": 0, "clipped_steps": 0}
+
 # every HedgeTrainConfig field, nested ones included, set away from its default as typed on the command line
 NON_DEFAULT_FLAGS = {
     "depth": "2",
     "width": "16",
-    "init_logit": "-3",
+    "init_half_width": "0.05",
     "activation": "tanh",
     "rho_max": "1",
     "init_rho": "0.5",
     "gate_width": "0.01",
-    "gate_decay": "0.2",
     "epochs": "3",
     "batch_size": "64",
     "lr": "0.003",
-    "w_lr": "0.1",
-    "lr_decay": "0.5",
-    "w_lr_decay": "0.25",
-    "grad_clip": "2",
     "seed": "7",
 }
 NON_DEFAULT_CONFIG = HedgeTrainConfig(
     depth=2,
     width=16,
-    init_logit=-3.0,
+    init_half_width=0.05,
     activation="tanh",
     learn_target=True,
     rho_max=1.0,
     init_rho=0.5,
     boundary_input=True,
     gate_width=0.01,
-    gate_decay=0.2,
     hedging=HedgeSettings(rebalance_every=5, settlement="physical", proportional=0.01, fixed=0.5, kappa=0.02),
     risk=RiskMeasure("entropic", alpha=0.9, lam=2.0),
     epochs=3,
     batch_size=64,
     lr=0.003,
-    w_lr=0.1,
-    lr_decay=0.5,
-    w_lr_decay=0.25,
-    grad_clip=2.0,
     seed=7,
 )
 
@@ -150,8 +142,9 @@ def test_train_hedge_reports_the_best_epoch_and_writes_the_history(banks, tmp_pa
             "valid_mean_pnl": 0.01 * epoch,
             "valid_mean_costs": 0.1,
             "w": 0.5,
+            **GUARD_COUNTS,
         }
-        return TrainReport(None, [entry(0, 0.9), entry(1, 0.7), entry(2, 0.8)], best_epoch=1)
+        return TrainReport(None, [entry(0, 0.9), entry(1, 0.7), entry(2, 0.8)], best_epoch=1, init_half_width=0.2)
 
     monkeypatch.setattr(train_hedge, "train_hedging_model", fake_train)
     ckpt, history = str(tmp_path / "sub" / "net.pth"), str(tmp_path / "h.json")
@@ -164,6 +157,7 @@ def test_train_hedge_reports_the_best_epoch_and_writes_the_history(banks, tmp_pa
     # the score is RiskMeasure.loss, -CVaR: the best epoch's 0.7 is a CVaR of -0.7
     assert "Best epoch 1 of 2: validation CVaR 95% -0.7000 $" in out and "CVaR 95% -0.9000 $" in out
     assert "never beat" not in out and f"Model was saved as : {ckpt}" in out
+    assert "a band of 0.2000 shares" in out and "Warning" not in out
     saved = json.load(open(history, encoding="utf-8"))
     assert saved["best_epoch"] == 1 and HedgeTrainConfig.from_dict(saved["config"]) == HedgeTrainConfig(epochs=2)
     assert [h["valid_score"] for h in saved["history"]] == [0.9, 0.7, 0.8]
@@ -172,10 +166,34 @@ def test_train_hedge_reports_the_best_epoch_and_writes_the_history(banks, tmp_pa
 
 def test_train_hedge_says_when_training_never_beat_the_untrained_network(banks, tmp_path, monkeypatch, capsys):
     entry = {"epoch": 0, "train_loss": math.nan, "valid_score": 0.9, "valid_mean_pnl": 0.0, "valid_mean_costs": 0.1}
-    monkeypatch.setattr(train_hedge, "train_hedging_model", lambda *a: TrainReport(None, [entry], best_epoch=0))
+    report = TrainReport(None, [{**entry, **GUARD_COUNTS}], best_epoch=0, init_half_width=0.1)
+    monkeypatch.setattr(train_hedge, "train_hedging_model", lambda *a: report)
     argv = ["--train_path", banks["train"], "--valid_path", banks["val"], "--checkpoint_path", str(tmp_path / "n.pth")]
     train_hedge.run(make_parser(train_hedge).parse_args(argv))
     assert "Training never beat the untrained network" in capsys.readouterr().out
+
+
+def test_train_hedge_warns_when_steps_had_no_usable_gradient(banks, tmp_path, monkeypatch, capsys):
+    # a frozen run (zero gradients) or a skipped spike must show in the summary, not only in the history file
+    entry = {"epoch": 1, "train_loss": 1.0, "valid_score": 0.9, "valid_mean_pnl": 0.0, "valid_mean_costs": 0.1}
+    counts = {**GUARD_COUNTS, "zero_grad_steps": 3, "skipped_steps": 1}
+    report = TrainReport(None, [{**entry, "epoch": 0, **GUARD_COUNTS}, {**entry, **counts}], 1, 0.1)
+    monkeypatch.setattr(train_hedge, "train_hedging_model", lambda *a: report)
+    argv = ["--train_path", banks["train"], "--valid_path", banks["val"], "--checkpoint_path", str(tmp_path / "n.pth")]
+    train_hedge.run(make_parser(train_hedge).parse_args(argv))
+    assert "Warning: 3 steps had a zero gradient and 1 were skipped" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("value", ["tuned", "0.2"])
+def test_train_hedge_reads_tuned_or_a_number_as_the_starting_half_width(value):
+    args = make_parser(train_hedge).parse_args(["--init_half_width", value])
+    assert train_hedge.train_config(args).init_half_width == (value if value == "tuned" else 0.2)
+
+
+def test_train_hedge_refuses_a_starting_half_width_that_is_not_a_number(capsys):
+    with pytest.raises(SystemExit):
+        make_parser(train_hedge).parse_args(["--init_half_width", "wide"])
+    assert "expected 'tuned' or a number of shares" in capsys.readouterr().err
 
 
 def test_train_hedge_saves_a_network_with_the_flags_config(checkpoint):

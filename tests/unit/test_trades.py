@@ -104,6 +104,46 @@ def test_the_gated_position_moves_by_the_planned_trade_times_the_gate_slope():
     assert lower.grad.item() == pytest.approx(s * (1 - s) / eta * (-0.40 + 0.44), rel=1e-12)
 
 
+@pytest.mark.parametrize(
+    ("delta", "start"),
+    [
+        (UPPER, UPPER - 0.02),  # delta on the upper edge: the planned trade points to the nearest edge (B-048)
+        (-0.39, UPPER - 0.001),  # delta away from the nearest edge: the planned trade points back inside
+    ],
+)
+def test_a_held_position_passes_its_gradient_on_unchanged_through_the_gate(delta, start):
+    # B-048: with the gate's slope in the held position, each held date multiplied the gradient by
+    # 1 + planned sigmoid'(d/eta)/eta * dd/dheld: 1.1 in the first case, 0.26 in the second. Over 300 dates
+    # the gradient grew to 1e13 or vanished to 1e-174. The position's gate now reads the held position as a
+    # constant: each held date's factor is exactly 1, whatever the target.
+    eta, rho = 0.01, 0.5
+    held = torch.tensor([start], dtype=torch.float64, requires_grad=True)
+    lower, upper = band(1)
+    position = held
+    for _ in range(300):
+        target = position + rho * (delta - position)  # a fraction rho of the way to delta, inside the band
+        trade = band_trade(position, lower, upper, target, eta)
+        assert trade.indicator.item() == 0  # held every date
+        position = trade.position
+    position.sum().backward()
+    assert held.grad.item() == 1.0
+
+
+def test_the_cost_keeps_the_gates_slope_in_the_held_position():
+    # The path by which a fee saved later reaches earlier choices: the indicator still moves with the held
+    # position, and the position still moves with the band's edges.
+    eta = 0.01
+    held = torch.tensor([UPPER - 0.005], dtype=torch.float64, requires_grad=True)
+    upper = torch.tensor([UPPER], dtype=torch.float64, requires_grad=True)
+    trade = band_trade(held, band(1)[0], upper, torch.tensor([-0.40], dtype=torch.float64), eta)
+    (trade.indicator + trade.position).sum().backward()
+    s = 1 / (1 + math.exp(0.005 / eta))
+    slope = s * (1 - s) / eta
+    assert held.grad.item() == pytest.approx(1 + slope, rel=1e-12)  # held passes 1, the indicator adds its slope
+    # d = held - upper: the indicator's slope is -slope, the position's -slope * planned
+    assert upper.grad.item() == pytest.approx(-slope - slope * (-0.40 - held.item()), rel=1e-12)
+
+
 @pytest.mark.parametrize("gate_width", [0.0, -0.01, math.inf, math.nan])
 def test_an_invalid_gate_width_is_refused(gate_width):
     with pytest.raises(ValueError, match="gate_width"):

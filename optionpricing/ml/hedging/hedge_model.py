@@ -26,6 +26,14 @@ through how often the band is crossed, and the cap can go up to 1.
 
 Every trade goes through `band_trade`, the rule the band baselines use too.
 
+The network reads the position held as a feature, but without a gradient through it. With one, every date
+would multiply the gradient on the held position by how the band's edges react to it, and over hundreds of
+dates that product overflowed: a fee run with the gate at η = 0.1 reached gradient norms of 1e33 and then
+inf on every step (.claude/BUGS.md, B-050). Without it, the new position depends on the held one with a
+slope of exactly 1 on a held date and 0 on a trade, so nothing compounds along the path. The training
+gradient is then a truncated one: it leaves out how the band's edges react to the position held. The forward
+pass, and so every position, P&L and score, is exact.
+
 The network is a `pnl.Policy`: `model(inputs, position) -> position`, with `inputs` one hedge date of
 `hedge_inputs`. It standardizes its features itself, with the training bank's statistics stored as buffers, so a
 saved network prices raw features on any bank.
@@ -277,7 +285,9 @@ class BandNetwork(nn.Module):
                 f"{tuple(inputs.shape)} and {tuple(position.shape)}"
             )
         dtype = self.mean.dtype
-        x = torch.cat([(inputs.to(dtype) - self.mean) / self.std, position.to(dtype)[:, None]], dim=1)
+        # the held position is read as a feature, not differentiated through (see the module docstring)
+        held = position.detach().to(dtype)[:, None]
+        x = torch.cat([(inputs.to(dtype) - self.mean) / self.std, held], dim=1)
         logits = self.net(x).to(inputs.dtype)
         delta = inputs[:, DELTA]
         rho = self.rho_max * torch.sigmoid(logits[:, 2]) if self.learn_target else None

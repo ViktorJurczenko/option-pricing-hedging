@@ -33,8 +33,13 @@ Open and deferred issues first, then newest first.
 |---|---|---|---|---|
 | [B-046](#b-046) | The fee-trained network never learns its target output | Hedging and RL | open | 2026-12-02 |
 | [B-045](#b-045) | Fee-trained hedging networks collapse once the CVaR threshold reaches its level | Hedging and RL | open | 2026-11-30 |
+| [B-052](#b-052) | HedgeTrainConfig accepted True and overflowing values as a starting half-width | Hedging and RL | fixed | 2026-12-14 |
+| [B-051](#b-051) | Zero-gradient steps could set the spike guard's cap to 0 | Hedging and RL | fixed | 2026-12-14 |
+| [B-050](#b-050) | A gated fee run's gradient overflowed through the network's own position input | Hedging and RL | fixed | 2026-12-14 |
+| [B-049](#b-049) | Every training epoch ended on a small, noisy batch | Hedging and RL | fixed | 2026-12-14 |
+| [B-048](#b-048) | The trade gate's gradient explodes over held dates | Hedging and RL | fixed | 2026-12-14 |
 | [B-044](#b-044) | Fee runs scored the network against bands that trade to their edge only | Hedging and RL | open | 2026-11-27 |
-| [B-043](#b-043) | Fee-trained hedging networks freeze with zero gradient | Hedging and RL | open | 2026-11-27 |
+| [B-043](#b-043) | Fee-trained hedging networks freeze with zero gradient | Hedging and RL | fixed | 2026-11-27 |
 | [B-042](#b-042) | generate_hedge_dataset crashed at start with WinError 1450 | Hedging and RL | deferred | 2026-11-17 |
 | [B-041](#b-041) | train-hedge-legacy passed the path count as the value function's step count | Hedging and RL | fixed | 2026-11-15 |
 | [B-040](#b-040) | GBM drops a step when maturity * sampling is just below a whole number | Pricing | fixed | 2026-11-15 |
@@ -946,6 +951,84 @@ reparameterization".
 
 ## Hedging and RL
 
+<a id="b-052"></a>
+
+### B-052 HedgeTrainConfig accepted True and overflowing values as a starting half-width
+
+Status: fixed · Found: 2026-12-14 · Files: `optionpricing/ml/hedging/hedge_training.py`
+
+**Symptom:** found by the review of the stable training, before any run used it. `HedgeTrainConfig(init_half_width=True)` was accepted and started the network at a band of 1 share. `HedgeTrainConfig(init_half_width=800.0)` was accepted too, and `train_hedging_model` then failed with `OverflowError: math range error` after loading the banks, instead of at the config.
+
+**Root cause:** the check was `width > 0 and math.isfinite(width)`. Python's `bool` is a subclass of `int`, so `True` passed as 1. And the half-width becomes the network's starting logit through `log(expm1(width))`, and `math.expm1` overflows a float above about 709.8, so a finite width was not enough.
+
+**Impact:** none on any result: the CLI's `--init_half_width` parses a float or `tuned`, so only a config built in Python could carry `True`, and no run used a width near the overflow.
+
+**Fix:** `init_half_width` must be `"tuned"` or a number, not a `bool`, in (0, `MAX_HALF_WIDTH`], with `MAX_HALF_WIDTH` = 700 shares. A band that wide never trades, so the bound costs nothing.
+
+**Regression test:** `tests/unit/test_hedge_training.py::test_config_rejects_invalid_settings`, whose `True` and `1.01 * MAX_HALF_WIDTH` cases are accepted without the fix. `test_the_widest_allowed_half_width_maps_to_a_finite_logit` checks the edge of the range.
+
+<a id="b-051"></a>
+
+### B-051 Zero-gradient steps could set the spike guard's cap to 0
+
+Status: fixed · Found: 2026-12-14 · Files: `optionpricing/ml/hedging/hedge_training.py`
+
+**Symptom:** found by the review of the stable training, not seen in a run (the confirmation runs had no zero-gradient step). A run whose steps had a zero gradient for more than half of the guard's window of 50 would clip every later step to a gradient of 0, so the network could never leave a frozen state, even once the gradient came back. In `test_zero_gradient_steps_never_set_the_guards_cap_to_zero`, 23 zero-gradient steps followed by one real step clipped that step.
+
+**Root cause:** the guard clips a step's norm at 5 times the median of the last kept norms, and a zero-gradient step was kept: its norm, 0, entered the window. With more than half the window at 0, the median and so the cap are 0, and `clip_grads_with_norm_` scales every gradient to 0. A frozen start is exactly when zero-gradient steps come in a row ([B-043](#b-043)), so the guard would have locked in the freeze it is meant to help with.
+
+**Fix:** in `train_hedging_model`, a step's norm enters the guard's window only if it is above 0. The step still counts in `zero_grad_steps` and Adam still takes it.
+
+**Regression test:** `tests/unit/test_hedge_training.py::test_zero_gradient_steps_never_set_the_guards_cap_to_zero`, which counts 1 clipped step without the fix, not 0.
+
+<a id="b-050"></a>
+
+### B-050 A gated fee run's gradient overflowed through the network's own position input
+
+Status: fixed · Found: 2026-12-14 · Files: `optionpricing/ml/hedging/hedge_model.py`
+
+**Symptom:** in the first confirmation run of the stable training (`artifacts/runs/confirm_stable/v1`, a <span>$</span>0.05 fee on top of 1%, $\kappa$ = 0.003, `--learn_target --init_rho 0.5 --gate_width 0.1`, seed 1), the network reached its best validation CVaR loss, 4.719, at epoch 26. From epoch 30 on, every step's gradient norm was infinite: 129 steps were skipped by the spike guard, and the network stayed at 5.76 to the end. The same run without the gate never went above a norm of 7.85.
+
+**Root cause:** `BandNetwork` reads the position held as an input, so its band edges move with that position. Through the gate's slope in the position, each held date then multiplied the gradient on the position by $1 + p_k \thinspace \mathrm{sigmoid}'(d_k/\eta)/\eta \cdot (-\partial e_k/\partial \delta_{k-1})$, with $p_k$ the planned trade, $d_k$ the distance outside the band, $e_k$ the nearest edge and $\delta_{k-1}$ the position held. That is the factor [B-048](#b-048) removed, back through the network. Once training made the edges sensitive to the held position, the product over hundreds of dates overflowed float32. Replaying the run to its first infinite step (`artifacts/runs/freeze_probe/nan_repro.py`) and cutting one path at a time (`artifacts/runs/freeze_probe/nan_dissect.py`): as trained, every layer's largest gradient was 1e32 to 4e33 and the norm infinite. With the network's position input detached it was 241, with the gate's slope in the position cut altogether 56, and with neither 13.
+
+**Impact:** the first round of confirmation runs (`v1`). Its gated run at $\eta$ = 0.1 is valid up to epoch 29, and its best checkpoint (epoch 26) is unaffected.
+
+**Fix:** the network reads the held position as a feature without a gradient through it. On every date the new position then depends on the held one with a slope of exactly 1 (held) or 0 (traded), so nothing can compound along the path, whatever the network learns. The training gradient becomes a truncated one: it leaves out how the edges react to the position held. The forward pass is unchanged, so every position, P&L and score is exact, and the confirmation runs trained well with the truncated gradient. The cost still depends on the held position through the gate's indicator, which adds to the gradient once per date and carries the fees saved later.
+
+**Regression test:** `tests/unit/test_hedge_model.py::test_a_held_position_passes_its_gradient_on_unchanged_even_when_the_band_reads_it`, whose gradient after 300 held dates is 1.0218 without the fix, not 1. `test_a_trade_cuts_the_gradient_on_the_held_position_but_still_trains_the_band` checks the other half: 0 on a trade, with a finite, nonzero gradient left for the band.
+
+<a id="b-049"></a>
+
+### B-049 Every training epoch ended on a small, noisy batch
+
+Status: fixed · Found: 2026-12-14 · Files: `optionpricing/ml/hedging/hedge_training.py`
+
+**Symptom:** with the round 1 banks (50,000 training paths) and batches of 4,096, every epoch's 13th step was a batch of 848 paths, 43 of them in the 95% tail. In a probe of the fee setting (a <span>$</span>0.05 fee on top of 1%, $\kappa$ = 0.003, $w$ set to each batch's quantile), that step's gradient norm was 33, 183 and 355 in the first three epochs, against about 10 for the full steps.
+
+**Root cause:** `train_hedging_model` split each epoch into `ceil(n / batch_size)` batches, so the remainder became a step of its own. A CVaR gradient is a mean over the batch's tail paths, and 43 paths make a far noisier mean than 205.
+
+**Fix:** an epoch is `n // batch_size` full batches, in an order reshuffled every epoch, so the paths left out change from epoch to epoch. A bank smaller than one batch is one step on the whole bank.
+
+**Regression test:** `tests/unit/test_hedge_training.py::test_an_epoch_is_full_batches_only`, which counts 3 steps per epoch at 3 scenarios per batch without the fix, not 2.
+
+<a id="b-048"></a>
+
+### B-048 The trade gate's gradient explodes over held dates
+
+Status: fixed · Found: 2026-12-14 · Files: `optionpricing/hedging/trades.py`
+
+**Symptom:** fee runs with the gate froze or collapsed with gradient norms in the thousands to the infinite. In the gate check (`artifacts/runs/gate_check`), the run with the gate at $\eta$ = 0.01 froze at the no-hedge level, 15.276, at epoch 2. A probe started at a 0.2-share band, at $\eta$ = 0.01 and $
+ho$ = 0.5, had norms of 1e7 to 1e17 or infinite at every step, and its validation CVaR loss sat at 6.457 to 6.460 for 3 epochs: Adam's second moment was so large that the weights stopped moving. At $\eta$ = 0.1 the same probe trained normally until a single step of norm 9,650 (epoch 4, step 8), after which the validation loss went 5.33, 6.70, then 16.93.
+
+**Root cause:** in the forward pass the gated position is `held + g (target - held)` with a straight-through `g`. Backward, a date on which the band holds multiplies the gradient on the held position by $1 + p_k \thinspace \mathrm{sigmoid}'(d_k/\eta)/\eta \cdot \partial d_k/\partial \delta_{k-1}$, where $p_k$ is the planned trade, $d_k$ the distance outside the band and $\delta_{k-1}$ the position held. Over hundreds of held dates the factors multiply. When the planned trade points toward the nearest edge, the factor is above 1. That happens whenever delta sits close to an edge, as on the spike's worst path, where the upper half-width had shrunk to about 0. There the factor was 1.11 on about 200 dates, and the path's gradient norm 2.4e7. When the planned trade points away from it, the factor is below 1, and below −1 once $\lvert p_k \rvert > 8\eta$, which a target at $
+ho$ = 0.5 reaches easily at $\eta$ = 0.01. Measured by replaying the probe to the spike and detaching one path at a time (the spike's batch: 9,649 as is, 11.9 with the gate's slope in the position detached, 9,444 with the network's position input detached, 10,160 with the gate's slope in the cost detached). A floor on $\eta$ of $\lvert p_k \rvert/8$ or $/4$ left the spike at 9,649: no bound on the slope keeps a factor of $1 + x$ from compounding.
+
+**Impact:** every gated fee run of the gate check, so its fee numbers measure the explosion, not the gate. The round 3 collapses had no gate and are a separate case ([B-045](#b-045)).
+
+**Fix:** in `band_trade`, the gate's slope in the new position reads the held position as a constant. It still reaches the band's edges and the target, so the position still tells the edges that a trade was close. A held date now passes the gradient on with a factor of exactly 1. The indicator, which charges the cost, keeps its full slope. A fee is charged once per date, so that slope adds to the gradient rather than multiplying it, and it is the path by which a fee saved later reaches the earlier choices. On the spike's batch the norm falls from 9,649 to 126, which the spike guard of `hedge_training.py` then clips.
+
+**Regression test:** `tests/unit/test_trades.py::test_a_held_position_passes_its_gradient_on_unchanged_through_the_gate`, whose gradient after 300 held dates is 1.0e13 and 4.5e-174 without the fix, not 1.
+
 <a id="b-046"></a>
 
 ### B-046 The fee-trained network never learns its target output
@@ -972,7 +1055,9 @@ Status: open · Found: 2026-11-30 · Files: `optionpricing/ml/hedging/hedge_trai
 
 **Impact:** the round 2c test scores are valid, since each checkpoint is the best validation epoch, saved before the collapse. But each run has only about 5 to 15 good epochs at the right threshold. The mean lead over Whalley-Wilmott trading to delta (+0.17) therefore understates the network, as seed 2's +0.62 ± 0.05 shows. Round 2b's runs never got $w$ that low, so training them longer may hit the same collapse.
 
-**Status:** open. Round 3 (`artifacts/runs/exp_round3`) tried a cosine decay of both rates over 80 epochs and a fixed clipping cap. All 16 fee runs still collapse, mostly at epochs 18 to 34, while the cosine still leaves `lr` at 0.0066-0.0095. Clipping only helps the runs recover ([`docs/results/hedging-training.md`, Round 3](../docs/results/hedging-training.md#round-3-neither-change-works-yet)). Next: reproduce one collapse, dissect it step by step, and branch from the state before it to find the lever that prevents it (`.claude/PLAN.md`, Hedging rebuild).
+**Status:** open, fix built and being confirmed. Round 3 (`artifacts/runs/exp_round3`) tried a cosine decay of both rates over 80 epochs and a fixed clipping cap. All 16 fee runs still collapse, mostly at epochs 18 to 34, while the cosine still leaves `lr` at 0.0066-0.0095. Clipping only helps the runs recover ([`docs/results/hedging-training.md`, Round 3](../docs/results/hedging-training.md#round-3-neither-change-works-yet)).
+
+On 2026-12-14 a short probe reproduced a collapse in 4 epochs instead of 20 to 30, by starting the network at the tuned band and taking $w$ from each batch (`artifacts/runs/freeze_probe`). It confirmed the hypothesis above in part: a collapse is one step whose gradient norm is thousands of times the usual one. Adam turns it into a jump of many learning rates, and the network lands in heavy trading. In the probe with the gate, the spike came from the gate itself ([B-048](#b-048)). Without the gate the same probe was stable for 8 epochs, so round 3's no-gate spikes (up to 1e16) have a source not yet identified. The fix covers both: the gate passes the gradient on with a factor of 1 on a held date, and a spike guard in `train_hedging_model` skips a step whose norm is not finite and clips one above 5 times the median of the last 50 kept steps. The confirmation runs (`artifacts/runs/confirm_stable`, seed 1, 40 epochs) had no collapse: the gate at $\eta$ = 0.1 and the no-gate run stay within <span>$</span>0.3 of their best after epoch 10, with test leads of +1.64 and +1.43 over Whalley-Wilmott. The gate at $\eta$ = 0.01 has clean gradients but swings by up to <span>$</span>0.8 between epochs, too noisy to pass, so it is dropped from round 4's grid of $\eta$. The entry closes when round 4's seeds confirm it.
 
 <a id="b-044"></a>
 
@@ -992,7 +1077,7 @@ Status: open · Found: 2026-11-27 · Files: `optionpricing/ml/hedging/hedge_eval
 
 ### B-043 Fee-trained hedging networks freeze with zero gradient
 
-Status: open · Found: 2026-11-27 · Files: `optionpricing/ml/hedging/hedge_training.py`
+Status: fixed · Found: 2026-11-27 · Files: `optionpricing/ml/hedging/hedge_training.py`
 
 **Symptom:** in the fee sweep of `artifacts/runs/exp_round2` (a $0.05 fee on top of 1%, `w_lr` = 1e-2, 100 epochs, 20 runs), the validation CVaR loss drops at epoch 1 and then stops moving, to four digits, for 11 to 98 epochs per run. In 11 of the 20 runs it freezes at 15.27, the tail of no hedge, for 22 to 99 epochs. One run ($\kappa$ = 0.001, seed 1) never leaves it and scores −13.84 on the test bank, against about −6.2 for the best runs. Under proportional costs alone none of this happens.
 
@@ -1000,7 +1085,13 @@ Status: open · Found: 2026-11-27 · Files: `optionpricing/ml/hedging/hedge_trai
 
 **Impact:** the fee networks lose tens of epochs, and in 18 of 20 runs $w$ is still falling at 0.10 to 0.14 per epoch at epoch 100. For $\kappa$ = 0.003 seed 2 the final $w$ is 6.81, against a real 95% loss quantile of 5.40 on the test bank. So the fee results of `docs/results/hedging-results.md` understate the network, and the ranking of $\kappa$ is partly luck in the frozen phase.
 
-**Status:** open. Round 2c (2026-11-30) retrained $\kappa$ = 0.003 at `w_lr` = 1e-1. $w$ reached its level in 10 to 20 epochs, and no run froze at the no-hedge level, apart from one epoch of seed 4. So the faster rate removes the frozen start. But every run then collapsed ([B-045](#b-045)), and the default `W_LR` is still 1e-2. This entry stays open until a fee setting trains stably. If a fast `w_lr` cannot be kept, the alternatives are resetting $w$ to the batch's 95% quantile each epoch, or starting it from the quantile of a trained band instead of the untrained network.
+**History:** Round 2c (2026-11-30) retrained $\kappa$ = 0.003 at `w_lr` = 1e-1. $w$ reached its level in 10 to 20 epochs, and no run froze at the no-hedge level, apart from one epoch of seed 4. So the faster rate removes the frozen start. But every run then collapsed ([B-045](#b-045)).
+
+A step-level probe on 2026-12-14 (`artifacts/runs/freeze_probe`) completed the mechanism. Even at `w_lr` = 1e-1 the loss fell from about 22 to 6 within one epoch, faster than $w$ could follow. From epoch 1 step 9 no path was above $w$ and the gradient was exactly 0. Adam's momentum still moved the weights for about 10 more steps with no feedback, widening the band until the tail paths held 0 shares on every date. The run ended at the no-hedge level, 15.276. With $w$ set to each batch's 95% quantile instead, 205 of 4,096 paths were always in the tail, none of them unhedged.
+
+**Fix:** `train_hedging_model` takes $w$ as each batch's loss quantile, detached, so its gradient is the batch's CVaR gradient and the tail is never empty. The learned $w$, its rate and `W_LR` are gone. The network also starts at the best constant band, tuned on the training bank, so it no longer has to widen its band 30-fold in the first epoch. The history counts the steps with a zero gradient. The confirmation runs (`artifacts/runs/confirm_stable`, 4 runs of 40 epochs, 3 under the fee) had none ([`docs/results/hedging-training.md`, The confirmation runs](../docs/results/hedging-training.md#the-confirmation-runs)).
+
+**Regression test:** `tests/unit/test_hedge_training.py::test_the_cvar_tail_is_never_empty_when_the_loss_falls_fast`. On the old code, under the same heavy fee, the tail held 1 path at the first step and 0 at the next 9.
 
 <a id="b-042"></a>
 
