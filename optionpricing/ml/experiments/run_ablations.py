@@ -10,7 +10,7 @@ from the project root:
 
     python -m optionpricing.ml.experiments.run_ablations [--variants ...] [--seeds ...] [--jobs 4 --threads 2]
     # models trained on different T ranges, scored on the same T >= 0.25 grid
-    python -m optionpricing.ml.experiments.run_ablations --variants lambda_delta_0.3_softplus T_from_0.25 --grid_T_min 0.25 --out_dir artifacts/runs/ablations_T0.25
+    python -m optionpricing.ml.experiments.run_ablations --variants lambda_delta_0.3_softplus T_from_0.25 --grid_T_min 0.25 --out_dir artifacts/runs/surrogate/2026-11-01_ablations-T-min-0.25
 
 Runs go to `<out_dir>/<variant>/seed_<seed>/`: the model, its training
 history, the full text report, the training progress (log.txt) and
@@ -400,7 +400,7 @@ def make_parser() -> argparse.ArgumentParser:
     parser.add_argument("--dataset_path", default="artifacts/data/tree_put_dataset.npz", type=str)
     parser.add_argument(
         "--out_dir",
-        default="artifacts/runs/ablations",
+        default="artifacts/runs/surrogate/2026-10-28_ablations",
         type=str,
         help="Where the runs, the reference cache and summary.md go.",
     )

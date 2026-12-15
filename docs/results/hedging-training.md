@@ -292,7 +292,7 @@ Round 3 tested the redesign under the round 2c fee setting, a <span>$</span>0.05
 
 Under the fee, Whalley-Wilmott trading to delta scores −6.330 with 7.6 trades per path. Each seed's lead has a paired bootstrap SE of 0.05 to 0.06 under the fee and 0.01 to 0.03 without it. The round 2 proportional networks, rescored against bands that trade to delta, confirm that edge is the stronger target there. The bands score −4.729 to edge and −5.733 to delta for the fixed band at 1%, and −1.549 to edge and −1.664 to delta at 0.1%.
 
-**Source.** `artifacts/runs/exp_round3/report/*.json`, the training histories in `artifacts/runs/exp_round3/hist/` and the status lines of `artifacts/runs/exp_round3/status.txt`. The SEs and the values of $\rho$ are in `artifacts/runs/exp_round3/analysis/bootstrap_rho.txt` (about 10 min), and the probe below in `artifacts/runs/exp_round3/analysis/rho_probe.txt` (about 5 min). Both scripts sit next to their outputs and run from the project root.
+**Source.** `artifacts/runs/hedging/2026-12-02_round3/report/*.json`, the training histories in `artifacts/runs/hedging/2026-12-02_round3/hist/` and the status lines of `artifacts/runs/hedging/2026-12-02_round3/status.txt`. The SEs and the values of $\rho$ are in `artifacts/runs/hedging/2026-12-02_round3/analysis/bootstrap_rho.txt` (about 10 min), and the probe below in `artifacts/runs/hedging/2026-12-02_round3/analysis/rho_probe.txt` (about 5 min). Both scripts sit next to their outputs and run from the project root.
 
 **What the table shows.**
 - **Every fee run still collapses.** All 16 rise more than $0.5 above their best validation loss after epoch 10, so the stability goal fails. Most collapses come at epochs 18 to 34, a few epochs after $w$ reaches its level, as in round 2c. By then the cosine has only taken `lr` down to 0.0066-0.0095, so the schedule barely acts before the collapse. Two runs end frozen at the no-hedge level, with a zero gradient, as in [B-043](../../.claude/BUGS.md#b-043-fee-trained-hedging-networks-freeze-with-zero-gradient).
@@ -319,7 +319,7 @@ Under the fee, moving $\rho$ from its trained value to about 0.8 lowers the vali
 
 ### The check: autograd misses the fees saved later
 
-`artifacts/runs/exp_round3/analysis/rho_gradcheck.py` (about 15 min, output in `artifacts/runs/exp_round3/analysis/rho_gradcheck.txt`) takes round 3 networks and compares three slopes of the training loss `cvar_loss(pnl, w)` in the target logit's bias, on the 10,000 validation paths with the network's trained `w`:
+`artifacts/runs/hedging/2026-12-02_round3/analysis/rho_gradcheck.py` (about 15 min, output in `artifacts/runs/hedging/2026-12-02_round3/analysis/rho_gradcheck.txt`) takes round 3 networks and compares three slopes of the training loss `cvar_loss(pnl, w)` in the target logit's bias, on the 10,000 validation paths with the network's trained `w`:
 - autograd, with the straight-through fee as trained;
 - autograd with the fee removed from the gradient (the fee still in the forward P&L);
 - a central finite difference of the exact loss on the same paths and the same `w`, at steps $h$ = 0.05, 0.2 and 0.5 in the bias, with the fee and with the fee removed from the P&L ($f$ = 0).
@@ -385,7 +385,7 @@ Pinned by `tests/unit/test_pnl.py::test_the_gate_lets_a_fee_three_dates_ahead_re
 
 ### Short check: does $\rho$ move the right way
 
-`artifacts/runs/gate_check/gate_check.py` (about 10 min, output in `artifacts/runs/gate_check/gate_check.txt`, histories in `artifacts/runs/gate_check/*.json`). Seed 1, 10 epochs on the round 3 banks, round 3's schedule (`lr` 1e-2 to 1e-3, `w_lr` 1e-1 to 1e-2), `--learn_target --init_rho 0.5`, $\eta$ = 0.01 where gated. Fee is 1% plus <span>$</span>0.05 at $\kappa$ = 0.003. $\rho$ is measured on the validation trades of the best network.
+`artifacts/runs/hedging/2026-12-14_gate-check/gate_check.py` (about 10 min, output in `artifacts/runs/hedging/2026-12-14_gate-check/gate_check.txt`, histories in `artifacts/runs/hedging/2026-12-14_gate-check/*.json`). Seed 1, 10 epochs on the round 3 banks, round 3's schedule (`lr` 1e-2 to 1e-3, `w_lr` 1e-1 to 1e-2), `--learn_target --init_rho 0.5`, $\eta$ = 0.01 where gated. Fee is 1% plus <span>$</span>0.05 at $\kappa$ = 0.003. $\rho$ is measured on the validation trades of the best network.
 
 | Run | Validation CVaR loss, untrained ($) | Best ($), epoch | $\rho$ on trades, mean | Trades per path |
 |---|--:|---|--:|--:|
@@ -407,7 +407,7 @@ Under a fixed fee, training kept going wrong in two ways. Some runs froze: the g
 
 Round 3's collapses took 20 to 30 epochs to appear, and its logs had one line per epoch, too coarse to see a mechanism. So I wrote a short probe that logs every training step: the loss, the CVaR threshold $w$, how many paths are above $w$, how many of them never hold a share, the gradient norm and the trades per path. Each variant changes one thing.
 
-**Probe setting.** The round 1 banks (`artifacts/runs/exp_overnight/data/tree`, 50,000 training paths, 10,000 validation paths), a <span>$</span>0.05 fee on top of the 1% cost at $\kappa$ = 0.003, `--learn_target` with $\rho$ starting at 0.5, the 4 × 32 network, batches of 4,096, seed 1. `lr` falls by a cosine from 1e-2 to 1e-3 over 10 or 80 epochs, as in round 3, and a learned $w$ has its round 3 rate, 1e-1. Variants named `quantile_w` instead set $w$ to the batch's 95% loss quantile at every step.
+**Probe setting.** The round 1 banks (`artifacts/runs/hedging/2026-11-18_round1/data/tree`, 50,000 training paths, 10,000 validation paths), a <span>$</span>0.05 fee on top of the 1% cost at $\kappa$ = 0.003, `--learn_target` with $\rho$ starting at 0.5, the 4 × 32 network, batches of 4,096, seed 1. `lr` falls by a cosine from 1e-2 to 1e-3 over 10 or 80 epochs, as in round 3, and a learned $w$ has its round 3 rate, 1e-1. Variants named `quantile_w` instead set $w$ to the batch's 95% loss quantile at every step.
 
 It found five mechanisms. Each ends in a state that gradient descent cannot leave by itself.
 
@@ -419,7 +419,7 @@ It found five mechanisms. Each ends in a state that gradient descent cannot leav
 | R4 | **The last batch is small** ([B-049](../../.claude/BUGS.md#b-049)). 50,000 paths in batches of 4,096 leave 848, with 43 in the tail. | With `quantile_w`, the last step's norm is 33, 183 and 355 in the first three epochs, against about 10 for the full steps. |
 | R5 | **One gradient spike makes a collapse** ([B-045](../../.claude/BUGS.md#b-045)). A step's gradient is thousands of times the usual size. Adam turns it into a jump of many learning rates, and the network lands in heavy trading. | 8 epochs from the 0.2-share band with `quantile_w`. With the gate at $\eta$ = 0.1, norms of 2 to 50, then 9,650 at epoch 4 step 8. The validation loss goes 5.14, 5.33, 6.70, then 16.93, and the mean costs from <span>$</span>1.9 to <span>$</span>4.9. Without the gate, no spike: 5.33, 5.21, 5.11, **5.02**, 5.11, 5.03, 5.16, 5.09. Round 3's collapses had spikes of up to 1e16. |
 
-**Source.** `artifacts/runs/freeze_probe/freeze_probe.py` (about 1 min per variant and epoch, from the project root: `python artifacts/runs/freeze_probe/freeze_probe.py <variants> <epochs> <schedule epochs>`), with its outputs `artifacts/runs/freeze_probe/probe1.txt` (R1 to R4, 3 epochs) and `artifacts/runs/freeze_probe/probe2.txt` (R5, 8 epochs, schedule over 80). The probe predates the fixes below and runs the code of its time.
+**Source.** `artifacts/runs/hedging/2026-12-14_freeze-probe/freeze_probe.py` (about 1 min per variant and epoch, from the project root: `python artifacts/runs/hedging/2026-12-14_freeze-probe/freeze_probe.py <variants> <epochs> <schedule epochs>`), with its outputs `artifacts/runs/hedging/2026-12-14_freeze-probe/probe1.txt` (R1 to R4, 3 epochs) and `artifacts/runs/hedging/2026-12-14_freeze-probe/probe2.txt` (R5, 8 epochs, schedule over 80). The probe predates the fixes below and runs the code of its time.
 
 ### Why the gate's gradient exploded
 
@@ -515,7 +515,7 @@ The checkpoints of rounds 2 and 3 still load, and `test-hedge` still scores them
 
 Under the fee, Whalley-Wilmott trading to delta scores −6.330 on the test bank, and the fixed band −6.554. At 1%, Whalley-Wilmott trading to its edge scores −4.613. No run had a zero-gradient step. These runs clipped at 5 times the median. An epoch's largest gradient norm reached 2.96 to 4.61 times the epoch's mean norm across the four runs, so the 4 clipped steps were ordinary steps at the edge, not spikes, and the factor is now 10. Every fee run's best is below round 3's best fee network, 5.70.
 
-**Source.** `notes/overnight_experiments.ps1` (about 50 min) wrote `artifacts/runs/confirm_stable/` (histories in `artifacts/runs/confirm_stable/hist/`, reports in `artifacts/runs/confirm_stable/report/`, one pass line per run in `artifacts/runs/confirm_stable/status.txt`, from `notes/confirm_check.py`). The SEs and $\rho$ come from `artifacts/runs/confirm_stable/rho_and_se.py` (about 5 min), output in `artifacts/runs/confirm_stable/rho_and_se.txt`.
+**Source.** `notes/overnight_experiments.ps1` (about 50 min) wrote `artifacts/runs/hedging/2026-12-14_confirm-stable/` (histories in `artifacts/runs/hedging/2026-12-14_confirm-stable/hist/`, reports in `artifacts/runs/hedging/2026-12-14_confirm-stable/report/`, one pass line per run in `artifacts/runs/hedging/2026-12-14_confirm-stable/status.txt`, from `notes/confirm_check.py`). The SEs and $\rho$ come from `artifacts/runs/hedging/2026-12-14_confirm-stable/rho_and_se.py` (about 5 min), output in `artifacts/runs/hedging/2026-12-14_confirm-stable/rho_and_se.txt`.
 
 **What the table shows.**
 - **No fee run collapses or freezes.** Round 3's best fee arm scored −5.948 on the test bank, with a lead of +0.38. The gate at $\eta$ = 0.1 scores −4.688, a lead of +1.64, with costs of <span>$</span>1.86 per path against Whalley-Wilmott's <span>$</span>2.16. Without the gate the network is close behind, at +1.43. At 1% the network matches round 3 (−3.655 then, −3.666 now).
@@ -523,7 +523,7 @@ Under the fee, Whalley-Wilmott trading to delta scores −6.330 on the test bank
 - **$\rho$ moves the right way at 1%, but not clearly under the fee.** At 1%, $\rho$ starts at 0.006 and stays near 0, as it should. Under the fee it started at 0.5 and its median is still 0.51 to 0.62, with the gate as without it. The gate has not yet shown that it teaches $\rho$ ([B-046](../../.claude/BUGS.md#b-046-the-fee-trained-network-never-learns-its-target-output) stays open).
 - **One seed only.** The gate at $\eta$ = 0.1 beats no gate by 0.22 on the test bank, but seed-to-seed spread in round 3 was about <span>$</span>0.3, so round 4's seeds decide it.
 
-**A first round failed, and found [B-050](../../.claude/BUGS.md#b-050).** In the first round (`artifacts/runs/confirm_stable/v1`), before the network's position input was detached, the gated run at $\eta$ = 0.1 reached 4.719 at epoch 26, then had an infinite gradient on every step from epoch 30 on. The other three runs passed or failed as in the table, within about <span>$</span>0.05.
+**A first round failed, and found [B-050](../../.claude/BUGS.md#b-050).** In the first round (`artifacts/runs/hedging/2026-12-14_confirm-stable/v1`), before the network's position input was detached, the gated run at $\eta$ = 0.1 reached 4.719 at epoch 26, then had an infinite gradient on every step from epoch 30 on. The other three runs passed or failed as in the table, within about <span>$</span>0.05.
 
 ## The building blocks
 

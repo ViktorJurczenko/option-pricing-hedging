@@ -142,7 +142,7 @@ These are first runs of `train_hedging_model`, to check that the loop learns. Th
 | No hedge | −3.3 | 5.2 | 7.29 | −15.26 | 0.09 |
 | Delta, daily | +0.68 | 0.29 | 0.405 | −0.928 | 0.013 |
 
-**Source.** The zero-cost `test-hedge` command in [Reproducing the runs](#reproducing-the-runs), on `artifacts/data/eval1`. Its results are the `0.0` entry of `artifacts/data/eval1/eval1_results.json`.
+**Source.** The zero-cost `test-hedge` command in [Reproducing the runs](#reproducing-the-runs), on `artifacts/runs/hedging/2026-11-17_baselines-eval`. Its results are the `0.0` entry of `artifacts/runs/hedging/2026-11-17_baselines-eval/eval1_results.json`.
 
 At zero cost both bands reduce to the delta hedge, path for path. The fixed band's validation score falls at every step of width, so a width of 0 wins. The Whalley-Wilmott half-width is proportional to $\varepsilon^{1/3}$, so it is 0 for every $\gamma$.
 
@@ -161,7 +161,7 @@ Together they explain only about a tenth of the mean. The rest may be chance, si
 | Fixed band | half-width 0.075 shares | 1.83 | 51.7 | −1.82 | **1.28** | −4.73 | +5.69 ± 0.05 |
 | **Whalley-Wilmott** | $\gamma$ = 1.4 per $ | **1.61** | **45.6** | **−1.60** | 1.31 | **−4.61** | **+5.81 ± 0.05** |
 
-**Source.** The 1% `test-hedge` command in [Reproducing the runs](#reproducing-the-runs). Its metrics and the SEs of the CVaR gains are in `artifacts/data/eval1/eval2_results.json`. The round-1 and round-2 reports of the network experiments score these baselines on a test bank of the same settings and seed, and give the same values (`artifacts/runs/exp_round2/report/cost1_w1e-2_s1.json`).
+**Source.** The 1% `test-hedge` command in [Reproducing the runs](#reproducing-the-runs). Its metrics and the SEs of the CVaR gains are in `artifacts/runs/hedging/2026-11-17_baselines-eval/eval2_results.json`. The round-1 and round-2 reports of the network experiments score these baselines on a test bank of the same settings and seed, and give the same values (`artifacts/runs/hedging/2026-11-19_round2/report/cost1_w1e-2_s1.json`).
 
 **What the table shows.**
 - **Daily delta hedging spends most of the premium on costs.** It trades nearly every day and pays most of a typical premium in costs. The hedger is paid the premium once, so at 1% the daily rebalancing eats most of it.
@@ -196,9 +196,9 @@ Every experiment below shares this setting, unless its section says otherwise.
 | Seeds | 4 training seeds (1 to 4) per setting. |
 | Scoring | `test-hedge` tunes the bands on the validation bank and scores every hedger on the test bank. |
 
-The runs come from two rounds on the same banks, `artifacts/runs/exp_overnight/data/tree`:
-- **Round 1**, 50 epochs, `artifacts/runs/exp_overnight`: the network's learning rate, the boundary input, the late holder, and a first fee sweep at three values of the fee's smoothing scale.
-- **Round 2**, 100 epochs, `artifacts/runs/exp_round2`: the proportional costs, the threshold's learning rate, and a wider fee sweep. The sweep stopped after 6 of its 20 runs, and round 2b ran the other 14 into the same folder.
+The runs come from two rounds on the same banks, `artifacts/runs/hedging/2026-11-18_round1/data/tree`:
+- **Round 1**, 50 epochs, `artifacts/runs/hedging/2026-11-18_round1`: the network's learning rate, the boundary input, the late holder, and a first fee sweep at three values of the fee's smoothing scale.
+- **Round 2**, 100 epochs, `artifacts/runs/hedging/2026-11-19_round2`: the proportional costs, the threshold's learning rate, and a wider fee sweep. The sweep stopped after 6 of its 20 runs, and round 2b ran the other 14 into the same folder.
 
 Each round's folder holds the training histories, the test reports and the logs. Its analysis folder holds the scripts that average the reports over seeds and compute the SEs, each with its output saved next to it as a text file. The **Source** lines below give the full paths.
 
@@ -232,11 +232,11 @@ Each round's folder holds the training histories, the test reports and the logs.
 | 1% | +0.95 ± 0.03 | about a fifth |
 | 0.1% | +0.23 ± 0.01 | about 15% |
 
-**Source.** `artifacts/runs/exp_round2/report/cost1_w1e-2_s{1..4}.json` and `artifacts/runs/exp_round2/report/cost01_s{1..4}.json`, averaged in `artifacts/runs/exp_round2/analysis/aggregate.txt`. The leads and SEs are on seed 1, in `artifacts/runs/exp_round2/analysis/bootstrap.txt`. No-hedge scores at 0.1% equal those at 1%.
+**Source.** `artifacts/runs/hedging/2026-11-19_round2/report/cost1_w1e-2_s{1..4}.json` and `artifacts/runs/hedging/2026-11-19_round2/report/cost01_s{1..4}.json`, averaged in `artifacts/runs/hedging/2026-11-19_round2/analysis/aggregate.txt`. The leads and SEs are on seed 1, in `artifacts/runs/hedging/2026-11-19_round2/analysis/bootstrap.txt`. No-hedge scores at 0.1% equal those at 1%.
 
 **What the tables show.** The network has the best tail at both costs. Its lead is many times its standard error, and the four seeds agree to about a cent, so the result does not hang on one lucky run.
 
-The edge does not come from cheaper trading. At 1% the network trades more often than Whalley-Wilmott, pays slightly more in costs, and has a slightly worse mean P&L. What it gains is a narrower spread of outcomes, about a fifth narrower than either band's. That is the trade a CVaR objective asks for. It gives up a little average P&L to make the worst paths less bad. The entropic risk, which the network was not trained on, ranks it first too (`artifacts/runs/exp_round2/analysis/aggregate.txt`), so the edge is not specific to the measure it was trained on.
+The edge does not come from cheaper trading. At 1% the network trades more often than Whalley-Wilmott, pays slightly more in costs, and has a slightly worse mean P&L. What it gains is a narrower spread of outcomes, about a fifth narrower than either band's. That is the trade a CVaR objective asks for. It gives up a little average P&L to make the worst paths less bad. The entropic risk, which the network was not trained on, ranks it first too (`artifacts/runs/hedging/2026-11-19_round2/analysis/aggregate.txt`), so the edge is not specific to the measure it was trained on.
 
 At 0.1% every hedger sits close to the delta hedge, because trading is cheap. The network's lead is smaller in dollars but still clear. Here it trades as often as Whalley-Wilmott, with the same costs and mean, and still has the milder tail. So it places its trades better, rather than trading less.
 
@@ -261,7 +261,7 @@ At 0.1% every hedger sits close to the delta hedge, because trading is cheap. Th
 | 3e-3 | 3.656 | 44 |
 | **1e-2** | **3.638** | 50 |
 
-**Source.** `artifacts/runs/exp_overnight/hist/lr{1e-3,3e-3,1e-2}.json`.
+**Source.** `artifacts/runs/hedging/2026-11-18_round1/hist/lr{1e-3,3e-3,1e-2}.json`.
 
 **The threshold's rate.** Round 2, 1% cost, 100 epochs, 4 seeds, `lr` = 1e-2:
 
@@ -271,7 +271,7 @@ At 0.1% every hedger sits close to the delta hedge, because trading is cheap. Th
 | 1e-1 | 3.618 ± 0.003 | −3.656 ± 0.003 | 7 | 0.03 |
 | 3e-1 | 3.620 ± 0.005 | −3.659 ± 0.004 | 8 | 0.04 |
 
-**Source.** `artifacts/runs/exp_round2/hist/cost1_w*_s*.json` and `artifacts/runs/exp_round2/report/cost1_w*_s*.json`, averaged in `artifacts/runs/exp_round2/analysis/aggregate.txt`. The last two columns are for seed 1, in `artifacts/runs/exp_round2/analysis/bootstrap.txt`.
+**Source.** `artifacts/runs/hedging/2026-11-19_round2/hist/cost1_w*_s*.json` and `artifacts/runs/hedging/2026-11-19_round2/report/cost1_w*_s*.json`, averaged in `artifacts/runs/hedging/2026-11-19_round2/analysis/aggregate.txt`. The last two columns are for seed 1, in `artifacts/runs/hedging/2026-11-19_round2/analysis/bootstrap.txt`.
 
 **What the tables show.** A rate of 1e-3 is clearly too slow, as the [Training checks](#training-checks) suggested. Between 3e-3 and 1e-2 the gap is small. 1e-2 is used in every later experiment and is now the default `lr`.
 
@@ -296,7 +296,7 @@ The threshold's rate does not matter here. A faster rate brings $w$ to its level
 
 Network CVaR 95% on the test bank, in dollars. "On minus off" pairs the two runs of each seed.
 
-**Source.** `artifacts/runs/exp_overnight/report/{cost1,bnd_tree,nobnd_late,bnd_late}_s{1..4}.json`, averaged in `artifacts/runs/exp_overnight/analysis/aggregate.txt`. The paired SEs below are in `artifacts/runs/exp_overnight/analysis/bootstrap.txt`.
+**Source.** `artifacts/runs/hedging/2026-11-18_round1/report/{cost1,bnd_tree,nobnd_late,bnd_late}_s{1..4}.json`, averaged in `artifacts/runs/hedging/2026-11-18_round1/analysis/aggregate.txt`. The paired SEs below are in `artifacts/runs/hedging/2026-11-18_round1/analysis/bootstrap.txt`.
 
 **What the table shows.** The input moves the CVaR by about half a cent, on a tail loss of several dollars. The spread between seeds is as large, and the sign differs between the two holders. A paired bootstrap of seed 1's test paths gives a difference of under a cent for both holders. So the input is worth at most a cent, and it stays off by default.
 
@@ -318,7 +318,7 @@ Network CVaR 95% on the test bank, in dollars. "On minus off" pairs the two runs
 | Whalley-Wilmott | −4.61 ($\gamma$ = 1.4) | −4.86 ($\gamma$ = 2.0) | −0.24 |
 | **Network** | **−3.67** | **−3.85** | −0.18 |
 
-**Source.** `artifacts/runs/exp_overnight/report/cost1_s{1..4}.json` (tree) and `artifacts/runs/exp_overnight/report/nobnd_late_s{1..4}.json` (late), averaged in `artifacts/runs/exp_overnight/analysis/aggregate.txt`. Early-exercise shares from `artifacts/runs/exp_overnight/logs/gen_{tree,late}_test.txt`.
+**Source.** `artifacts/runs/hedging/2026-11-18_round1/report/cost1_s{1..4}.json` (tree) and `artifacts/runs/hedging/2026-11-18_round1/report/nobnd_late_s{1..4}.json` (late), averaged in `artifacts/runs/hedging/2026-11-18_round1/analysis/aggregate.txt`. Early-exercise shares from `artifacts/runs/hedging/2026-11-18_round1/logs/gen_{tree,late}_test.txt`.
 
 **What the table shows.**
 - **The unhedged writer suffers most.** The late holder keeps a deep in-the-money put alive after the optimal holder would have exercised, which widens the unhedged spread. The writer gains nothing measurable on average from the holder's mistake.
@@ -369,7 +369,7 @@ The differences are of the seed means. At $\kappa$ = 0.001, seed 1 never learned
 | Fixed band | +2.60 ± 0.06 | +0.43 ± 0.06 |
 | Whalley-Wilmott | +1.58 ± 0.05 | +0.20 ± 0.05 |
 
-**Source.** `artifacts/runs/exp_round2/report/fee_k*_s*.json` (bands to edge) and `artifacts/runs/exp_round2/report/fee_k*_s*_delta.json` (bands to delta), averaged in `artifacts/runs/exp_round2/analysis/fee_aggregate.txt`. The leads and SEs are in `artifacts/runs/exp_round2/analysis/fee_bootstrap.txt`. Unlike the other sections, the SEs are on seed 2, the best seed, so they bound the lead from above.
+**Source.** `artifacts/runs/hedging/2026-11-19_round2/report/fee_k*_s*.json` (bands to edge) and `artifacts/runs/hedging/2026-11-19_round2/report/fee_k*_s*_delta.json` (bands to delta), averaged in `artifacts/runs/hedging/2026-11-19_round2/analysis/fee_aggregate.txt`. The leads and SEs are in `artifacts/runs/hedging/2026-11-19_round2/analysis/fee_bootstrap.txt`. Unlike the other sections, the SEs are on seed 2, the best seed, so they bound the lead from above.
 
 **What the tables show.**
 - **$\kappa$ = 0.003 trains best.** It has the best validation score, the best test score and the smallest spread between seeds. Its gap to the larger $\kappa$ values, 0.36 to 0.48, is several times that spread. A very small $\kappa$ trains as well when it works, but it failed outright on one seed in four.
@@ -392,7 +392,7 @@ The networks under a fee do not train like those under proportional costs. Their
 
 A flat epoch is one whose validation CVaR loss is within $0.001 of the epoch before. "Frozen at the no-hedge level" means a validation loss of 15.27, the same tail as not hedging at all, held for 22 to 99 epochs. "Still improving" means a best epoch in the last five.
 
-**Source.** `artifacts/runs/exp_round2/hist/fee_k*_s*.json`, per run in `artifacts/runs/exp_round2/analysis/fee_aggregate.txt`, and the status lines of `artifacts/runs/exp_round2/status.txt`.
+**Source.** `artifacts/runs/hedging/2026-11-19_round2/hist/fee_k*_s*.json`, per run in `artifacts/runs/hedging/2026-11-19_round2/analysis/fee_aggregate.txt`, and the status lines of `artifacts/runs/hedging/2026-11-19_round2/status.txt`.
 
 **What freezes them.** The CVaR loss only sends gradient through the paths whose loss is above the threshold $w$. Under a fee, $w$ starts near 20, because the untrained network pays the fee on every daily trade. Within one or two epochs the network stops hedging the paths with the largest losses. From then on, the few paths still above $w$ hold no shares on any day, so their P&L does not depend on the network. The gradient is then exactly zero, and only $w$ moves, by about 0.13 per epoch. Once $w$ comes down to paths the network does trade on, a gradient comes back, as the hand-set $w$ below shows, and training restarts. One run, $\kappa$ = 0.001 seed 1, never restarted.
 
@@ -405,7 +405,7 @@ A flat epoch is one whose validation CVaR loss is within $0.001 of the epoch bef
 
 From epoch 2, the paths above $w$ hold 0 shares on every day.
 
-**Source.** `artifacts/runs/exp_round2/analysis/fee_plateau_grad.txt`. It reproduces the first 3 epochs of $\kappa$ = 0.001 seed 1, whose recorded $w$ it matches, and measures the gradient on 8,192 training paths. The full story is in [B-043](../../.claude/BUGS.md#b-043-fee-trained-hedging-networks-freeze-with-zero-gradient).
+**Source.** `artifacts/runs/hedging/2026-11-19_round2/analysis/fee_plateau_grad.txt`. It reproduces the first 3 epochs of $\kappa$ = 0.001 seed 1, whose recorded $w$ it matches, and measures the gradient on 8,192 training paths. The full story is in [B-043](../../.claude/BUGS.md#b-043-fee-trained-hedging-networks-freeze-with-zero-gradient).
 
 **The threshold has not caught up at epoch 100.** In 18 of the 20 runs, $w$ is still falling at 0.10 to 0.14 per epoch over the last ten epochs. That is close to the fastest Adam moves it, about `w_lr` per step at 13 steps per epoch. At $\kappa$ = 0.003 seed 2, the final $w$ is 6.81. The network's real 95% loss quantile on the test bank is 5.40. So these networks trained on a deeper tail than the 5% they are scored on. Training longer helps a lot. Round 1's 50-epoch networks at $\kappa$ = 0.003 scored −8.21 on average, against −6.22 at 100 epochs.
 
@@ -434,7 +434,7 @@ The "±" in the Whalley-Wilmott column is the paired bootstrap SE of that seed's
 
 Round 2b's $\kappa$ = 0.003 runs, for comparison, have a mean best validation loss of 6.266, reached at epoch 100.
 
-**Source.** `artifacts/runs/exp_round2/report/fee_k0.003_w1e-1_s{1..4}.json` and its `_delta` twins, and `artifacts/runs/exp_round2/hist/fee_k0.003_w1e-1_s{1..4}.json`, aggregated in `artifacts/runs/exp_round2/analysis/fee_retrain_aggregate.txt`. The SEs and quantiles are in `artifacts/runs/exp_round2/analysis/fee_retrain_bootstrap.txt`. Its rerun of round 2b's seed 2 matches the leads in the section above.
+**Source.** `artifacts/runs/hedging/2026-11-19_round2/report/fee_k0.003_w1e-1_s{1..4}.json` and its `_delta` twins, and `artifacts/runs/hedging/2026-11-19_round2/hist/fee_k0.003_w1e-1_s{1..4}.json`, aggregated in `artifacts/runs/hedging/2026-11-19_round2/analysis/fee_retrain_aggregate.txt`. The SEs and quantiles are in `artifacts/runs/hedging/2026-11-19_round2/analysis/fee_retrain_bootstrap.txt`. Its rerun of round 2b's seed 2 matches the leads in the section above.
 
 **What the tables show.**
 - **The faster threshold fixes the start.** $w$ falls from about 20 to its level in 10 to 20 epochs. Its lowest value is within 0.2 of each network's real 95% loss quantile. No run freezes at the no-hedge level, apart from one epoch of seed 4. The best validation loss comes at epoch 17 to 32. Its mean is 6.151, so a fifth of the epochs gives a score as good as round 2b's at epoch 100.
@@ -466,16 +466,16 @@ All commands run from the project root. Times are on a 6-core CPU.
 
 **Checks and first evaluation.**
 ```
-python -m optionpricing.ml.hedging.generate_hedge_dataset --split val --n_contracts 10000 --output_dir artifacts/data/eval1    # ~100 s
-python -m optionpricing.ml.hedging.generate_hedge_dataset --split test --n_contracts 20000 --output_dir artifacts/data/eval1   # ~170 s
-python main.py test-hedge --baselines_only --test_path artifacts/data/eval1/hedge_test.npz --valid_path artifacts/data/eval1/hedge_val.npz                       # zero cost, ~15 s
-python main.py test-hedge --baselines_only --test_path artifacts/data/eval1/hedge_test.npz --valid_path artifacts/data/eval1/hedge_val.npz --proportional 0.01   # 1% cost
+python -m optionpricing.ml.hedging.generate_hedge_dataset --split val --n_contracts 10000 --output_dir artifacts/runs/hedging/2026-11-17_baselines-eval    # ~100 s
+python -m optionpricing.ml.hedging.generate_hedge_dataset --split test --n_contracts 20000 --output_dir artifacts/runs/hedging/2026-11-17_baselines-eval   # ~170 s
+python main.py test-hedge --baselines_only --test_path artifacts/runs/hedging/2026-11-17_baselines-eval/hedge_test.npz --valid_path artifacts/runs/hedging/2026-11-17_baselines-eval/hedge_val.npz                       # zero cost, ~15 s
+python main.py test-hedge --baselines_only --test_path artifacts/runs/hedging/2026-11-17_baselines-eval/hedge_test.npz --valid_path artifacts/runs/hedging/2026-11-17_baselines-eval/hedge_val.npz --proportional 0.01   # 1% cost
 python -m pytest tests/integration/test_baselines_vs_tree.py tests/integration/test_hedge_training_learns.py
 ```
 
 **Banks of the network experiments.** About 10 min per holder.
 ```
-D=artifacts/runs/exp_overnight/data
+D=artifacts/runs/hedging/2026-11-18_round1/data
 python -m optionpricing.ml.hedging.generate_hedge_dataset --split train --n_contracts 50000 --output_dir $D/tree                           # ~5.5 min
 python -m optionpricing.ml.hedging.generate_hedge_dataset --split val   --n_contracts 10000 --output_dir $D/tree                           # ~1.5 min
 python -m optionpricing.ml.hedging.generate_hedge_dataset --split test  --n_contracts 20000 --output_dir $D/tree                           # ~2.5 min
@@ -500,4 +500,4 @@ python main.py test-hedge --test_path $D/tree/hedge_test.npz --valid_path $D/tre
 
 The fee runs of rounds 2b and 2c are scripted, with resuming, in a PowerShell batch that is not tracked. The test reads the costs from the checkpoint, so a fee network is scored at the fee it was trained on.
 
-**Aggregates and bootstrap.** `python artifacts/runs/exp_overnight/analysis/aggregate.py` and `python artifacts/runs/exp_overnight/analysis/bootstrap.py`, and the same two scripts in `artifacts/runs/exp_round2/analysis`. The fee sweep has three scripts of its own, `artifacts/runs/exp_round2/analysis/fee_aggregate.py` (seconds), `artifacts/runs/exp_round2/analysis/fee_bootstrap.py` and `artifacts/runs/exp_round2/analysis/fee_plateau_grad.py` (about a minute each). The fee retrain has two more, `artifacts/runs/exp_round2/analysis/fee_retrain_aggregate.py` (seconds) and `artifacts/runs/exp_round2/analysis/fee_retrain_bootstrap.py` (about 2 min). The rescore with bands to delta takes about 20 s per network. The aggregates take seconds. The bootstraps rescore a few networks on the test bank, a few minutes each.
+**Aggregates and bootstrap.** `python artifacts/runs/hedging/2026-11-18_round1/analysis/aggregate.py` and `python artifacts/runs/hedging/2026-11-18_round1/analysis/bootstrap.py`, and the same two scripts in `artifacts/runs/hedging/2026-11-19_round2/analysis`. The fee sweep has three scripts of its own, `artifacts/runs/hedging/2026-11-19_round2/analysis/fee_aggregate.py` (seconds), `artifacts/runs/hedging/2026-11-19_round2/analysis/fee_bootstrap.py` and `artifacts/runs/hedging/2026-11-19_round2/analysis/fee_plateau_grad.py` (about a minute each). The fee retrain has two more, `artifacts/runs/hedging/2026-11-19_round2/analysis/fee_retrain_aggregate.py` (seconds) and `artifacts/runs/hedging/2026-11-19_round2/analysis/fee_retrain_bootstrap.py` (about 2 min). The rescore with bands to delta takes about 20 s per network. The aggregates take seconds. The bootstraps rescore a few networks on the test bank, a few minutes each.

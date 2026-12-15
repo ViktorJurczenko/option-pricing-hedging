@@ -17,7 +17,7 @@ scripts/                one module per main.py command
 tests/                  unit/, integration/, mutation/, helpers.py
 docs/                   this page, RESULTS.md, results/
 main.py                 the CLI entry point
-artifacts/              generated data, checkpoints, logs, runs (gitignored)
+artifacts/              generated data, checkpoints, runs (gitignored)
 notes/                  personal notes (gitignored)
 ```
 
@@ -128,6 +128,20 @@ Everything runs from the project root, since imports are absolute (`from optionp
 [hedge_flags.py](../scripts/hedge_flags.py) holds the flags `train-hedge` and `test-hedge` share, one per field of `HedgeSettings` and `RiskMeasure`.
 
 `--split_ratio` and `--seed` must match between `train-ml` and `test-ml`. `test-hedge` reads the cost and risk flags from the network's checkpoint unless they are given, so by default it tests at the training settings. The cost flags and the Longstaff-Schwartz settings must match between `train-hedge-legacy` and `test-hedge-legacy` for a fair comparison. The generators resume after an interruption, and refuse to resume with other settings.
+
+## Generated outputs
+
+Everything a run writes goes under `artifacts/`, which is gitignored except for the trained surrogate. Each folder has one kind of content:
+
+| Folder | Holds |
+|---|---|
+| `artifacts/data/` | the datasets the commands and modules read by default, such as `tree_put_dataset.npz`, `hedge_train.npz` and the ablation datasets `T0.25/` and `exercised_0.25/` |
+| `artifacts/checkpoints/` | the checkpoints the commands read and write by default, such as `put_surrogate.pth` |
+| `artifacts/runs/<area>/<YYYY-MM-DD>_<name>/` | one experiment: its datasets, checkpoints, logs, reports and analysis scripts |
+
+The areas are `surrogate`, `hedging` and `legacy-sac`. The date is the day the run started, so a listing sorts in the order the work was done. The name is short, lowercase and joined by hyphens, for example `artifacts/runs/hedging/2026-11-19_round2`. A run that only reruns a default command still goes in its own folder, through the command's output flags (`--output_dir`, `--checkpoint_path`, `--out_dir`).
+
+**Why one folder per run.** A results doc cites the files behind each number. With everything a run wrote in one place, the citation stays valid, and a run can be deleted or archived as a unit.
 
 ## Tests
 

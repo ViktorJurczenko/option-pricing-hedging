@@ -32,7 +32,7 @@ Entry format:
 - Seeded ablations (`run_ablations`): delta weight, output, activation, L-BFGS, shape penalty (3 seeds), their combination, the dataset (`T` range, exercised rows) and width 256 (5 seeds).
 - The softplus output's bias term now starts at the mean premium, after width 256 froze in its first epoch on every seed ([B-036](BUGS.md#b-036-width-256-softplus-surrogate-stopped-learning-in-its-first-epoch)).
 - Chosen: `lambda_delta` 0.3, softplus output, width 128, every exercised row, `T` from 1 week to 5 years; made `TrainConfig`'s default, with the ablations' base pinned in `ABLATION_BASE` so stored runs stay valid.
-- Not retrained: the shipped `artifacts/checkpoints/put_surrogate.pth` is seed 43 of the width-128 runs of `artifacts/runs/ablations_b036/` (the median seed on implied-vol error); `test-ml --seed 43` reproduces its report except for the timing.
+- Not retrained: the shipped `artifacts/checkpoints/put_surrogate.pth` is seed 43 of the width-128 runs of `artifacts/runs/surrogate/2026-11-10_ablations-b036-rerun/` (the median seed on implied-vol error); `test-ml --seed 43` reproduces its report except for the timing.
 
 **Outcome:** on 2342 grid puts against BBSR-4000, $0.00045 ± 0.00004 mean error and 0.44 ± 0.04 bp of implied vol over 5 seeds (shipped: $0.00042, 0.43 bp), 6-9 µs per option in batches, 360-510x faster than the teacher.
 **Links:** commits `fcc60f1`..`aeee6d5`, `645ed22`..this one; [B-036](BUGS.md#b-036-width-256-softplus-surrogate-stopped-learning-in-its-first-epoch); `docs/results/surrogate.md`; README "MLP surrogate".

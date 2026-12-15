@@ -278,9 +278,9 @@ python -m optionpricing.ml.experiments.run_ablations                            
 python -m optionpricing.ml.surrogate.tree.generate_tree_dataset --T_min 0.25 --output_dir artifacts/data/T0.25
 python -m optionpricing.ml.surrogate.tree.generate_tree_dataset --exercised_keep 0.25 --output_dir artifacts/data/exercised_0.25
 python -m optionpricing.ml.experiments.run_ablations --variants exercised_0.25
-python -m optionpricing.ml.experiments.run_ablations --variants lambda_delta_0.3_softplus T_from_0.25 --grid_T_min 0.25 --out_dir artifacts/runs/ablations_T0.25
-python -m optionpricing.ml.experiments.run_ablations --variants lambda_delta_0.3_softplus lambda_delta_0.3_softplus_width_256 --seeds 42 43 44 45 46 --out_dir artifacts/runs/ablations_b036   # ~2.5 h
+python -m optionpricing.ml.experiments.run_ablations --variants lambda_delta_0.3_softplus T_from_0.25 --grid_T_min 0.25 --out_dir artifacts/runs/surrogate/2026-11-01_ablations-T-min-0.25
+python -m optionpricing.ml.experiments.run_ablations --variants lambda_delta_0.3_softplus lambda_delta_0.3_softplus_width_256 --seeds 42 43 44 45 46 --out_dir artifacts/runs/surrogate/2026-11-10_ablations-b036-rerun   # ~2.5 h
 python main.py test-ml --seed 43                                                      # the shipped model
 ```
 
-Each ablation run writes its model, report and metrics under `--out_dir` (default `artifacts/runs/ablations`). The teacher study, the learning curve, the initialization measurements and the near-zero-rate grouping were measured with ad hoc scripts that are not in the repository.
+Each ablation run writes its model, report and metrics under `--out_dir` (default `artifacts/runs/surrogate/2026-10-28_ablations`). The teacher study, the learning curve, the initialization measurements and the near-zero-rate grouping were measured with ad hoc scripts that are not in the repository.

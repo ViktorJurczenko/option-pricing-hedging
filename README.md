@@ -359,15 +359,15 @@ discounted to the sale date, in dollars at $K$ = 100. The 95% CVaR is the
 mean P&L of the worst 5% of paths, so higher is better.
 
 ```
-python -m optionpricing.ml.hedging.generate_hedge_dataset --split val --n_contracts 10000 --output_dir artifacts/data/eval1    # ~2 min on 6 cores
-python -m optionpricing.ml.hedging.generate_hedge_dataset --split test --n_contracts 20000 --output_dir artifacts/data/eval1   # ~3 min
+python -m optionpricing.ml.hedging.generate_hedge_dataset --split val --n_contracts 10000 --output_dir artifacts/runs/hedging/2026-11-17_baselines-eval    # ~2 min on 6 cores
+python -m optionpricing.ml.hedging.generate_hedge_dataset --split test --n_contracts 20000 --output_dir artifacts/runs/hedging/2026-11-17_baselines-eval   # ~3 min
 ```
 
 The scores come from `test-hedge`, at each cost, on these two banks.
 
 ```
-python main.py test-hedge --baselines_only --test_path artifacts/data/eval1/hedge_test.npz --valid_path artifacts/data/eval1/hedge_val.npz                      # zero cost, ~15 s
-python main.py test-hedge --baselines_only --test_path artifacts/data/eval1/hedge_test.npz --valid_path artifacts/data/eval1/hedge_val.npz --proportional 0.01  # 1% cost
+python main.py test-hedge --baselines_only --test_path artifacts/runs/hedging/2026-11-17_baselines-eval/hedge_test.npz --valid_path artifacts/runs/hedging/2026-11-17_baselines-eval/hedge_val.npz                      # zero cost, ~15 s
+python main.py test-hedge --baselines_only --test_path artifacts/runs/hedging/2026-11-17_baselines-eval/hedge_test.npz --valid_path artifacts/runs/hedging/2026-11-17_baselines-eval/hedge_val.npz --proportional 0.01  # 1% cost
 ```
 
 **At zero cost, the daily delta hedge leaves 5.6% of the unhedged standard deviation.**
@@ -504,7 +504,7 @@ main.py                 the CLI entry point
 scripts/                one module per main.py command
 tests/                  unit/, integration/, mutation/
 docs/                   architecture.md (code map), RESULTS.md (results index), results/
-artifacts/              generated datasets, checkpoints, logs, runs (gitignored, except the trained surrogate)
+artifacts/              generated datasets, checkpoints, runs (gitignored, except the trained surrogate)
 ```
 
 Pricers are grouped by option class, everything learned lives in
