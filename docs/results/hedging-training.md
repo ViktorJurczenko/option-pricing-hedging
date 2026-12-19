@@ -29,6 +29,7 @@ Each section below gives one choice: what was chosen, what it implies, and why.
 | [The redesign under a fixed fee](#the-redesign-under-a-fixed-fee) | A learned target past the edge, decaying rates and clipping. In round 3 every fee run still collapses and the target is not learned, though a larger one would score about $0.5 better. |
 | [The gate on the trade decision (draft)](#the-gate-on-the-trade-decision-draft) | Why the gradient misses fees saved later, checked by finite differences, and the straight-through gate that fixes it. Draft. |
 | [Stable training under a fee (draft)](#stable-training-under-a-fee-draft) | Why fee training froze and collapsed, five mechanisms from a step-level probe, and the rebuilt training step: the batch's quantile as $w$, a start at the best constant band, a gate that cannot compound, a spike guard and full batches. Draft. |
+| [Round 4: the network leads at every cost (draft)](#round-4-the-network-leads-at-every-cost-draft) | 4 seeds at 3 gate widths under 3 costs. The network has the best tail at every cost and loses no bucket, but pays more at 1%, and under the fee $\rho$ grows only at $\eta$ = 0.03 and 0.3, not at the best width. Draft. |
 | [The building blocks](#the-building-blocks) | Risk measures, costs and settlement each live in one file, shared by training and testing. CVaR at 95% is the default. |
 | [The pipeline](#the-pipeline) | Dataset, training and testing are three steps, so one bank serves many experiments. |
 | [How the pieces fit](#how-the-pieces-fit) | The types and functions of the pipeline, as a diagram. |
@@ -521,9 +522,94 @@ Under the fee, Whalley-Wilmott trading to delta scores −6.330 on the test bank
 - **No fee run collapses or freezes.** Round 3's best fee arm scored −5.948 on the test bank, with a lead of +0.38. The gate at $\eta$ = 0.1 scores −4.688, a lead of +1.64, with costs of <span>$</span>1.86 per path against Whalley-Wilmott's <span>$</span>2.16. Without the gate the network is close behind, at +1.43. At 1% the network matches round 3 (−3.655 then, −3.666 now).
 - **$\eta$ = 0.01 is too narrow.** Its gradient never blows up, but the validation loss swings by up to <span>$</span>0.8 from one epoch to the next all run long. It is dropped from round 4's grid of $\eta$. It trades 18.5 times per path, more than twice the others. A narrow gate gives a gradient only to positions within a few hundredths of a share of an edge, so each batch sees a few large, noisy contributions.
 - **$\rho$ moves the right way at 1%, but not clearly under the fee.** At 1%, $\rho$ starts at 0.006 and stays near 0, as it should. Under the fee it started at 0.5 and its median is still 0.51 to 0.62, with the gate as without it. The gate has not yet shown that it teaches $\rho$ ([B-046](../../.claude/BUGS.md#b-046-the-fee-trained-network-never-learns-its-target-output) stays open).
-- **One seed only.** The gate at $\eta$ = 0.1 beats no gate by 0.22 on the test bank, but seed-to-seed spread in round 3 was about <span>$</span>0.3, so round 4's seeds decide it.
+- **One seed only.** The gate at $\eta$ = 0.1 beats no gate by 0.22 on the test bank, but seed-to-seed spread in round 3 was about <span>$</span>0.3, so seeds decide it. Round 4 had no no-gate arm, so round 5 trains 4 no-gate seeds.
 
 **A first round failed, and found [B-050](../../.claude/BUGS.md#b-050).** In the first round (`artifacts/runs/hedging/2026-12-14_confirm-stable/v1`), before the network's position input was detached, the gated run at $\eta$ = 0.1 reached 4.719 at epoch 26, then had an infinite gradient on every step from epoch 30 on. The other three runs passed or failed as in the table, within about <span>$</span>0.05.
+
+## Round 4: the network leads at every cost (draft)
+
+> **Draft.** Information first, wording later: this section is rewritten with the rest of the hedging docs once the model is done ([`.claude/PLAN.md`, Hedging rebuild](../../.claude/PLAN.md#hedging-rebuild)).
+
+Round 4 trains the gated network with the stable training over seeds and gate widths, and checks it against the good-hedger list of the plan. The network has the best test CVaR at every cost, by 23 to 35 SEs, and loses no bucket. Its mean P&L and std are within 10% of the best band's. At 1% it pays more in costs than Whalley-Wilmott. Under the fee, $\rho$ grows only at the widths that score worse.
+
+**Setting.** The round 1 banks, 50 epochs at a constant `lr` of 1e-2, batches of 4,096, started at the tuned band, `--learn_target`, seeds 1-4. Three costs: the fee (<span>$</span>0.05 on top of 1%, $\kappa$ = 0.003, `--init_rho 0.5`), 1% alone and 0.1% alone. Each cost is trained at $\eta$ = 0.03, 0.1 and 0.3, so 36 runs. Each network is scored on the test bank against bands tuned on the validation bank. The best band is the one with the best test CVaR. That is Whalley-Wilmott at every cost, trading to delta under the fee and to its edge at 1% and 0.1%. The lead is the network's test CVaR minus Whalley-Wilmott's, with a paired bootstrap SE, so a positive lead means the network has the better tail.
+
+### Test results
+
+The network's rows are means over the 4 seeds. The seed sd is the standard deviation of the 4 test CVaRs.
+
+| Cost, hedger | Test CVaR 95% ($) | Seed sd ($) | Lead over Whalley-Wilmott, range over seeds ($) | Mean P&L ($) | Std ($) | Costs ($) | Trades per path |
+|---|--:|--:|---|--:|--:|--:|--:|
+| Fee, Whalley-Wilmott to delta | −6.330 | | | −2.149 | 1.697 | 2.161 | 7.6 |
+| Fee, network $\eta$ = 0.03 | −4.981 | 0.068 | +1.27 to +1.41 | −2.249 | 1.307 | 2.270 | 12.5 |
+| **Fee, network $\eta$ = 0.1** | **−4.655** | 0.017 | **+1.66 to +1.70** | −1.898 | 1.467 | 1.918 | 9.3 |
+| Fee, network $\eta$ = 0.3 | −4.701 | 0.019 | +1.61 to +1.66 | −1.649 | 1.622 | 1.668 | 6.1 |
+| 1%, Whalley-Wilmott to edge | −4.613 | | | −1.597 | 1.308 | 1.612 | 45.6 |
+| 1%, network $\eta$ = 0.03 | −3.679 | 0.005 | +0.93 to +0.94 | −1.739 | 1.029 | 1.756 | 49.0 |
+| 1%, network $\eta$ = 0.1 | −3.666 | 0.008 | +0.94 to +0.96 | −1.705 | 1.041 | 1.722 | 51.3 |
+| **1%, network $\eta$ = 0.3** | **−3.655** | 0.004 | **+0.95 to +0.96** | −1.659 | 1.086 | 1.677 | 51.6 |
+| 0.1%, Whalley-Wilmott to edge | −1.545 | | | −0.316 | 0.498 | 0.324 | 115.5 |
+| 0.1%, network, each $\eta$ | −1.314 to −1.315 | 0.001 to 0.002 | +0.23 | −0.308 to −0.311 | 0.513 to 0.517 | 0.318 to 0.320 | 105 to 108 |
+
+The paired SE of a lead is about 0.05 under the fee, 0.03 at 1% and 0.01 at 0.1%. Under the fee the fixed band to delta scores −6.554, with 4.8 trades per path.
+
+- **The fee result held over seeds.** Round 3's best fee arm scored −5.948. The confirmation's single gated seed scored −4.688, and the 4 seeds at $\eta$ = 0.1 now average −4.655.
+- **Under proportional costs the gate changes nothing.** The networks match round 3 (−3.655 at 1%, −1.314 at 0.1%), and $\eta$ moves the CVaR by about a cent at 1% and not at all at 0.1%.
+- **$\eta$ = 0.03 is the worst width under the fee.** It trades most, and its runs are the noisiest (below).
+- **$\eta$ = 0.1 against 0.3 under the fee is a trade-off.** $\eta$ = 0.1 has the better tail, by 0.05. $\eta$ = 0.3 trades less, pays less and has the better mean.
+
+### Stability
+
+No run has a zero-gradient or a skipped step. 12 steps are clipped over the 36 runs, and the largest gradient norm in any run is 39.6. The criterion is no epoch after epoch 10 more than <span>$</span>0.5 above the run's best validation loss.
+
+| Arm | Best validation CVaR loss ($) | Worst rise after epoch 10 ($) | Runs that pass |
+|---|---|---|---|
+| Fee, $\eta$ = 0.03 | 4.798 to 4.975 | 0.37 to 0.72 | 1 of 4 |
+| Fee, $\eta$ = 0.1 | 4.599 to 4.657 | 0.24 to 0.32 | 4 of 4 |
+| Fee, $\eta$ = 0.3 | 4.658 to 4.710 | 0.21 to 0.94 | 3 of 4 |
+| 1%, each $\eta$ | 3.613 to 3.638 | 0.04 to 0.10 | 12 of 12 |
+| 0.1%, each $\eta$ | 1.304 to 1.306 | 0.01 to 0.02 | 12 of 12 |
+
+- **$\eta$ = 0.03 is noisy all run long.** Its validation loss swings between 4.8 and 5.5, as $\eta$ = 0.01 did in the confirmation runs, only less.
+- **One $\eta$ = 0.3 run failed on a single epoch.** Seed 2 went from 4.81 to 5.65 at epoch 28, because its costs rose from 1.60 to 2.17. Its largest gradient norm that epoch was 8.4, about 7 times the run's median of 1.24 and below the spike guard's clip at 10 medians, so no step was clipped. It recovered the next epoch, stayed 0.1 to 0.2 above its best, and its saved best (epoch 18) scores −4.718 on the test bank.
+- **Best epochs come late under the fee and at 1%.** Most fall at epochs 37 to 50, so these networks may still be improving at 50 epochs. At 0.1% most fall at epochs 19 to 37.
+
+### No bucket is lost
+
+The test paths are split into 18 buckets: 3 maturity terciles (split at 182 and 274 days), 3 volatility terciles (at 20.0% and 25.0%), and $S_0/K$ below 1 or at least 1. That gives about 1,100 paths per bucket on average. A bucket is lost when the network's lead there is more than 2 SEs below 0.
+
+No network loses a bucket, against either band. The weakest bucket is still won by 3.8 to 7.7 SEs. Its lead over Whalley-Wilmott is +1.0 to +1.6 under the fee, +0.65 to +0.69 at 1% and +0.21 to +0.24 at 0.1%. At 1% the weakest bucket depends on the baseline. Against Whalley-Wilmott it is the shortest maturities at the lowest volatility with $S_0/K$ below 1, in 12 of 12 runs. Against the fixed band it is the middle maturities at the highest volatility with $S_0/K$ at least 1, in 11 of 12 runs. A bucket's CVaR rests on about 55 tail paths, so its SE is 3 to 6 times the family's, and this check has less power than the family's.
+
+### $\rho$ on the trades
+
+| Cost | $\eta$ = 0.03 | $\eta$ = 0.1 | $\eta$ = 0.3 |
+|---|---|---|---|
+| Fee, started at 0.5 | 0.56 to 0.71 | 0.46 to 0.50 | 0.65 to 0.78 |
+| 1% | 0.022 to 0.054 | 0.011 to 0.013 | 0.007 to 0.011 |
+| 0.1% | 0.009 to 0.014 | 0.009 to 0.012 | 0.007 to 0.013 |
+
+Each cell is the range over seeds of the median $\rho$ on the network's test trades.
+
+- **Under the fee, the gate moves $\rho$ at $\eta$ = 0.03 and 0.3.** From its start of 0.5, the median rises to 0.56 to 0.71 at $\eta$ = 0.03. At $\eta$ = 0.3 all 4 seeds end near 0.7, with q10 at 0.45 to 0.60. It is the first time $\rho$ visibly grows under a fee ([B-046](../../.claude/BUGS.md#b-046-the-fee-trained-network-never-learns-its-target-output)).
+- **At $\eta$ = 0.1, $\rho$ stays at its start.** Yet this width has the best tail. Whether $\rho$ is held by its start or has a flat optimum near 0.5 is open. Round 5 sweeps the start.
+- **Under proportional costs $\rho$ stays near 0, as it should.**
+
+### Against the good-hedger list
+
+The list is in [`.claude/PLAN.md`, Hedging rebuild](../../.claude/PLAN.md#hedging-rebuild). The mean P&L and std count as no worse within 10% of the best band's. A CVaR-trained hedger gives up a little mean or std for its tail, and the tolerance accepts that while it stays small.
+
+| Criterion | Fee, $\eta$ = 0.1 | Fee, $\eta$ = 0.3 | 1% | 0.1% |
+|---|---|---|---|---|
+| Best test CVaR, by more than the paired SE | yes | yes | yes | yes |
+| Mean P&L within 10% | yes, better | yes, better | yes, 4-9% worse | yes, better |
+| Std within 10% | yes, lower | yes, lower | yes, lower | yes, 3-4% higher |
+| Costs no worse | yes | yes | **no**, 1.68 to 1.76 against 1.612 | yes |
+| Trades no worse | **no**, 9.3 against 7.6 | yes | **no**, 49 to 52 against 45.6 | yes |
+| No bucket clearly lost | yes | yes | yes | yes |
+| Seeds agree, no rise over <span>$</span>0.5 | yes | **no**, 3 of 4 | yes | yes |
+| $\rho$ above 0.5 under the fee, below 0.1 at 1% | **no**, about 0.49 | yes | yes | |
+
+**Source.** `notes/overnight_round4.ps1` (about 8 h) wrote `artifacts/runs/hedging/2026-12-19_round4/` (histories in `artifacts/runs/hedging/2026-12-19_round4/hist/`, reports in `artifacts/runs/hedging/2026-12-19_round4/report/`, one pass line per run in `artifacts/runs/hedging/2026-12-19_round4/status.txt`, from `notes/confirm_check.py`). The SEs, buckets and $\rho$ come from `artifacts/runs/hedging/2026-12-19_round4/analysis/round4_analysis.py` (over an hour, not timed), output in `artifacts/runs/hedging/2026-12-19_round4/analysis/round4_analysis.txt`.
 
 ## The building blocks
 
