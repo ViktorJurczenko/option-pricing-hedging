@@ -13,7 +13,7 @@ from optionpricing.hedging.pnl import HedgeOutcome, HedgeSettings
 from optionpricing.hedging.risk import RiskMeasure
 from optionpricing.ml.hedging.hedge_dataset import HedgeDataset, hedge_bank
 from optionpricing.ml.hedging.hedge_evaluation import BAND_WIDTHS, baseline_hedger
-from optionpricing.ml.hedging.hedge_model import BandNetwork, network_hedger
+from optionpricing.ml.hedging.hedge_model import FEATURES, BandNetwork, network_hedger
 from optionpricing.ml.hedging.hedge_training import (
     GUARD_FACTOR,
     GUARD_WARMUP,
@@ -51,7 +51,7 @@ def train(banks, checkpoint_path=None, **overrides):
 
 def valid_score(model, dataset, cfg):
     """The validation risk of `model`, booked independently of the training loop's own validation."""
-    outcome = hedge_bank(network_hedger(model, cfg.boundary_input), dataset, cfg.hedging, cfg.batch_size)
+    outcome = hedge_bank(network_hedger(model), dataset, cfg.hedging, cfg.batch_size)
     return float(cfg.risk.loss(outcome.pnl))
 
 
@@ -300,11 +300,6 @@ def test_the_configs_activation_builds_the_network(banks):
     assert isinstance(model.net[1], torch.nn.ReLU)
 
 
-def test_the_boundary_input_adds_a_feature(banks):
-    assert train(banks, boundary_input=True, epochs=1).model.n_features == 7
-    assert train(banks, epochs=1).model.n_features == 6
-
-
 def test_the_checkpoint_holds_the_best_network_its_config_and_the_training_banks_settings(banks, tmp_path):
     result = train(banks, checkpoint_path=tmp_path / "policy.pth")
     loaded, extra = BandNetwork.load(tmp_path / "policy.pth")
@@ -358,11 +353,10 @@ def test_the_gate_width_builds_the_network_and_a_gated_fee_run_trains(banks):
     assert all(math.isfinite(h["train_loss"]) for h in result.history[1:])
 
 
-def test_the_configs_cap_and_starting_rho_build_the_network(banks):
-    model = train(banks, learn_target=True, rho_max=1.0, init_rho=0.5, epochs=1, lr=1e-9).model
-    assert model.rho_max == 1.0
+def test_the_configs_starting_rho_builds_the_network(banks):
+    model = train(banks, learn_target=True, init_rho=0.5, epochs=1, lr=1e-9).model
     # lr of 1e-9: the trained network keeps its starting rho, 0.5 for every input
-    x = torch.zeros(3, model.n_features, dtype=torch.float64)
+    x = torch.zeros(3, len(FEATURES), dtype=torch.float64)
     rho = model.target_fraction(x, torch.zeros(3, dtype=torch.float64))
     torch.testing.assert_close(rho, torch.full((3,), 0.5, dtype=torch.float64), rtol=1e-5, atol=0)
 
@@ -378,9 +372,9 @@ def test_from_dict_rebuilds_a_config_with_its_nested_settings():
 
 
 def test_a_config_saved_before_the_new_fields_existed_loads_with_their_defaults():
-    # Older checkpoints store a config without learn_target, the target's cap and start, or the gate.
+    # Older checkpoints store a config without learn_target, the target's start, or the gate.
     values = asdict(HedgeTrainConfig(lr=3e-3))
-    for name in ("learn_target", "rho_max", "init_rho", "gate_width"):
+    for name in ("learn_target", "init_rho", "gate_width"):
         del values[name]
     assert HedgeTrainConfig.from_dict(values) == HedgeTrainConfig(lr=3e-3)
 
@@ -395,6 +389,12 @@ def test_a_round_3_config_loads_without_its_removed_settings():
     loaded = HedgeTrainConfig.from_dict(values)
     assert loaded == HedgeTrainConfig(lr=3e-3, init_half_width=math.log1p(math.exp(-5.0)))
     assert loaded.init_half_width == pytest.approx(0.0067153, rel=1e-4)  # softplus(-5)
+
+
+def test_a_round_5_config_loads_without_the_cap_and_the_boundary_input():
+    # Rounds 1 to 5 store rho_max and boundary_input, both since removed: test-hedge still reads their configs
+    values = asdict(HedgeTrainConfig(lr=3e-3)) | {"rho_max": 0.9, "boundary_input": False}
+    assert HedgeTrainConfig.from_dict(values) == HedgeTrainConfig(lr=3e-3)
 
 
 # HedgeTrainConfig
@@ -420,10 +420,8 @@ def test_a_round_3_config_loads_without_its_removed_settings():
         ({"init_half_width": MAX_HALF_WIDTH * 1.01}, "init_half_width must be 'tuned' or in"),
         ({"gate_width": 0.0}, "gate_width must be None or positive"),
         ({"gate_width": math.nan}, "gate_width must be None or positive"),
-        ({"rho_max": 0.0}, r"rho_max must be in \(0, 1\]"),
-        ({"rho_max": 1.1}, r"rho_max must be in \(0, 1\]"),
-        ({"init_rho": 0.9}, "init_rho must be None or in"),  # the default cap is out of reach of a sigmoid
-        ({"rho_max": 1.0, "init_rho": 1.0}, "init_rho must be None or in"),
+        ({"init_rho": 0.9}, "init_rho must be None or in"),  # the cap is out of reach of a sigmoid
+        ({"init_rho": 0.0}, "init_rho must be None or in"),
     ],
 )
 def test_config_rejects_invalid_settings(overrides, match):

@@ -83,7 +83,16 @@ MAX_HALF_WIDTH = 700.0
 
 # Settings of older configs that no longer exist (docs/results/hedging-training.md, "What was removed").
 # `init_logit` maps to `init_half_width`; the others are dropped.
-REMOVED_SETTINGS = ("w_lr", "w_lr_decay", "lr_decay", "gate_decay", "grad_clip", "init_logit")
+REMOVED_SETTINGS = (
+    "w_lr",
+    "w_lr_decay",
+    "lr_decay",
+    "gate_decay",
+    "grad_clip",
+    "init_logit",
+    "rho_max",
+    "boundary_input",
+)
 
 
 def spike_cap(recent_norms) -> float | None:
@@ -122,8 +131,7 @@ def tuned_half_width(dataset: HedgeDataset, hedging: HedgeSettings, risk: RiskMe
 class HedgeTrainConfig:
     """Everything a training run depends on: a run is reproduced from its config and its two banks.
 
-    Network: `depth`, `width`, `activation`, `learn_target`, `rho_max`, `init_rho` (`BandNetwork`'s arguments)
-    and `boundary_input` (the distance to the exercise boundary as an 8th input).
+    Network: `depth`, `width`, `activation`, `learn_target` and `init_rho` (`BandNetwork`'s arguments).
     `init_half_width`: the band's half-width on both sides at the start, in shares, or `"tuned"` for the best
     constant band on the training bank (`tuned_half_width`). That band trades to its edge, so with `init_rho` set
     it is a good start, not the best one.
@@ -137,16 +145,14 @@ class HedgeTrainConfig:
     Raises:
         ValueError: for an unknown activation, a non-positive size, count or learning rate, an `init_half_width`
             that is neither `"tuned"` nor a number in (0, `MAX_HALF_WIDTH`] (a bool is not a number here), a `gate_width` that is not positive and finite, or
-            `rho_max`, `init_rho` out of range. `HedgeSettings` and `RiskMeasure` check their own fields.
+            an `init_rho` outside (0, `RHO_MAX`). `HedgeSettings` and `RiskMeasure` check their own fields.
     """
 
     depth: int = DEPTH
     width: int = WIDTH
     activation: str = ACTIVATION
     learn_target: bool = False
-    rho_max: float = RHO_MAX
     init_rho: float | None = None
-    boundary_input: bool = False
     init_half_width: float | str = "tuned"
     gate_width: float | None = None
     hedging: HedgeSettings = field(default_factory=HedgeSettings)
@@ -171,16 +177,15 @@ class HedgeTrainConfig:
             raise ValueError(f"init_half_width must be 'tuned' or in (0, {MAX_HALF_WIDTH}] shares, got {width!r}")
         if self.gate_width is not None and not (self.gate_width > 0 and math.isfinite(self.gate_width)):
             raise ValueError(f"gate_width must be None or positive and finite, got {self.gate_width}")
-        if not 0 < self.rho_max <= 1:
-            raise ValueError(f"rho_max must be in (0, 1], got {self.rho_max}")
-        if self.init_rho is not None and not 0 < self.init_rho < self.rho_max:
-            raise ValueError(f"init_rho must be None or in (0, rho_max = {self.rho_max}), got {self.init_rho}")
+        if self.init_rho is not None and not 0 < self.init_rho < RHO_MAX:
+            raise ValueError(f"init_rho must be None or in (0, RHO_MAX = {RHO_MAX}), got {self.init_rho}")
 
     @classmethod
     def from_dict(cls, values: dict) -> "HedgeTrainConfig":
         """Rebuild a config from `dataclasses.asdict(config)`, as a checkpoint stores it.
 
-        An older config's `REMOVED_SETTINGS` are dropped, and its `init_logit` becomes the half-width it started
+        An older config's `REMOVED_SETTINGS` are dropped (`BandNetwork.load` refuses a network that needs
+        `boundary_input` or another `rho_max`), and its `init_logit` becomes the half-width it started
         at, `softplus(init_logit)`, so its checkpoint still loads and `test-hedge` still scores it. Its training
         is reproduced only by the code of its time (git history).
         """
@@ -219,7 +224,7 @@ class TrainReport(NamedTuple):
 @torch.no_grad()
 def _validate(model: BandNetwork, dataset: HedgeDataset, config: HedgeTrainConfig) -> dict[str, float]:
     """Score `model` on every scenario of `dataset`: `{"score": the exact risk, "mean_pnl", "mean_costs"}`."""
-    outcome = hedge_bank(network_hedger(model, config.boundary_input), dataset, config.hedging, config.batch_size)
+    outcome = hedge_bank(network_hedger(model), dataset, config.hedging, config.batch_size)
     return {
         "score": float(config.risk.loss(outcome.pnl)),
         "mean_pnl": float(outcome.pnl.mean()),
@@ -258,7 +263,7 @@ def train_hedging_model(
     """
     train_data = HedgeDataset(train_path)
     valid_data = HedgeDataset(valid_path, reference=train_data.settings)
-    mean, std = fit_feature_stats(train_data, config.boundary_input, config.batch_size)
+    mean, std = fit_feature_stats(train_data, config.batch_size)
     half_width = config.init_half_width
     if half_width == "tuned":
         half_width = tuned_half_width(train_data, config.hedging, config.risk, config.batch_size)
@@ -271,12 +276,11 @@ def train_hedging_model(
         math.log(math.expm1(half_width)),  # softplus of the logit is the half-width
         config.activation,
         config.learn_target,
-        config.rho_max,
         config.init_rho,
         config.gate_width,
     )
     batch_order = torch.Generator().manual_seed(config.seed)
-    hedger = network_hedger(model, config.boundary_input)
+    hedger = network_hedger(model)
     cvar_objective = config.risk.name == "cvar"
     optimizer = torch.optim.Adam(model.parameters(), lr=config.lr)
     params = list(model.parameters())

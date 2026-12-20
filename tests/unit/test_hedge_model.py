@@ -41,9 +41,10 @@ class FakeBank:
         return {k: v[idx] for k, v in self.batch.items()}
 
 
-def make_network(n_features=6, **kwargs):
-    """A network with neutral stats (mean 0, std 1); 6 features is `FEATURES`, 7 adds the boundary."""
-    return hm.BandNetwork(torch.zeros(n_features), torch.ones(n_features), **kwargs)
+def make_network(**kwargs):
+    """A network with neutral stats (mean 0, std 1), one per feature of `FEATURES`."""
+    n = len(hm.FEATURES)
+    return hm.BandNetwork(torch.zeros(n), torch.ones(n), **kwargs)
 
 
 def one_date(n=5, delta=-0.4, seed=0):
@@ -58,23 +59,15 @@ def one_date(n=5, delta=-0.4, seed=0):
 
 def test_hedge_inputs_puts_each_feature_in_its_named_row():
     batch = make_batch()
-    out = hm.hedge_inputs(batch, STRIKE, boundary_input=True)
-    names = hm.feature_names(True)
-    assert out.shape == (3, len(names), 4)
-    row = {name: out[:, i] for i, name in enumerate(names)}
+    out = hm.hedge_inputs(batch, STRIKE)
+    assert out.shape == (3, len(hm.FEATURES), 4)
+    row = {name: out[:, i] for i, name in enumerate(hm.FEATURES)}
     torch.testing.assert_close(row["log_moneyness"], torch.log(batch["spot"] / STRIKE))
     torch.testing.assert_close(row["time_left"], batch["time_left"])
     torch.testing.assert_close(row["sigma"], batch["sigma"][:, None].expand(3, 4))
     torch.testing.assert_close(row["rate"], batch["rate"][:, None].expand(3, 4))
     torch.testing.assert_close(row["delta"], batch["delta"])
     torch.testing.assert_close(row["gamma"], batch["gamma"])
-    torch.testing.assert_close(row["boundary_distance"], torch.log(batch["spot"] / batch["boundary"]))
-
-
-def test_hedge_inputs_leaves_the_boundary_out_unless_asked():
-    out = hm.hedge_inputs(make_batch(), STRIKE)
-    assert out.shape[1] == len(hm.FEATURES) == 6
-    assert hm.feature_names(True)[-1] == hm.BOUNDARY_FEATURE
 
 
 @pytest.mark.parametrize("strike", [0.0, -1.0, math.inf, math.nan])
@@ -183,16 +176,17 @@ def test_the_network_standardizes_its_inputs_with_the_stored_stats():
 def test_save_and_load_give_the_same_policy_and_extras(tmp_path):
     torch.manual_seed(0)
     model = hm.BandNetwork(
-        torch.arange(7.0), torch.arange(1.0, 8.0), depth=2, width=8, init_logit=-3.0, activation="tanh"
+        torch.arange(6.0), torch.arange(1.0, 7.0), depth=2, width=8, init_logit=-3.0, activation="tanh"
     )
     for p in model.net.parameters():
         torch.nn.init.normal_(p)
     model.save(tmp_path / "p.pth", config={"lr": 1e-3}, bank_settings={"seed": 1, "range": (0.1, 0.2)})
     loaded, extra = hm.BandNetwork.load(tmp_path / "p.pth")
-    x = torch.rand(4, 7, dtype=torch.float64, generator=torch.Generator().manual_seed(3))
+    x = torch.rand(4, 6, dtype=torch.float64, generator=torch.Generator().manual_seed(3))
     position = torch.zeros(4, dtype=torch.float64)
     torch.testing.assert_close(loaded(x, position), model(x, position), rtol=0, atol=0)
-    assert loaded.hparams == model.hparams and loaded.n_features == 7
+    assert loaded.hparams == model.hparams
+    torch.testing.assert_close(loaded.mean, model.mean, rtol=0, atol=0)  # the stats are saved, not refit
     assert isinstance(loaded.net[1], torch.nn.Tanh)  # the activation is rebuilt, not just recorded
     assert extra == {"config": {"lr": 1e-3}, "bank_settings": {"seed": 1, "range": (0.1, 0.2)}}
 
@@ -206,16 +200,16 @@ def test_load_refuses_a_file_that_is_not_a_hedge_policy(tmp_path):
 @pytest.mark.parametrize(
     ("mean", "std", "kwargs", "match"),
     [
-        (torch.zeros(6), torch.ones(5), {}, "same length"),
-        (torch.zeros(4), torch.ones(4), {}, "same length"),  # too short to hold the delta row
+        (torch.zeros(6), torch.ones(5), {}, "one entry per feature"),
+        (torch.zeros(4), torch.ones(4), {}, "one entry per feature"),  # too short to hold the delta row
+        # 7 was the boundary distance, an input since removed
+        (torch.zeros(7), torch.ones(7), {}, "one entry per feature"),
         (torch.zeros(6), torch.zeros(6), {}, "std must be > 0"),
         (torch.zeros(6), torch.ones(6), {"depth": 0}, "depth and width"),
         (torch.zeros(6), torch.ones(6), {"width": 0}, "depth and width"),
         (torch.zeros(6), torch.ones(6), {"init_logit": math.inf}, "init_logit"),
         (torch.zeros(6), torch.ones(6), {"activation": "sigmoid"}, "activation must be one of"),
-        (torch.zeros(6), torch.ones(6), {"rho_max": 0.0}, "rho_max"),
-        (torch.zeros(6), torch.ones(6), {"rho_max": 1.01}, "rho_max"),
-        (torch.zeros(6), torch.ones(6), {"init_rho": 0.9}, "init_rho"),  # the default cap itself is out of reach
+        (torch.zeros(6), torch.ones(6), {"init_rho": 0.9}, "init_rho"),  # the cap itself is out of a sigmoid's reach
         (torch.zeros(6), torch.ones(6), {"init_rho": 0.0}, "init_rho"),
         (torch.zeros(6), torch.ones(6), {"gate_width": 0.0}, "gate_width"),
         (torch.zeros(6), torch.ones(6), {"gate_width": math.nan}, "gate_width"),
@@ -227,9 +221,9 @@ def test_band_network_rejects_invalid_arguments(mean, std, kwargs, match):
 
 
 def test_band_rejects_inputs_with_the_wrong_number_of_features():
-    model = make_network(n_features=7)  # built with the boundary input
-    with pytest.raises(ValueError, match=r"\(nb_scenarios, 7\)"):
-        model(one_date(), torch.zeros(5, dtype=torch.float64))
+    model, x = make_network(), one_date()
+    with pytest.raises(ValueError, match=r"\(nb_scenarios, 6\)"):
+        model(torch.cat([x, x[:, :1]], dim=1), torch.zeros(5, dtype=torch.float64))  # a 7th row
 
 
 # BandNetwork with learn_target
@@ -340,39 +334,63 @@ def test_a_network_saved_before_learn_target_existed_loads_as_a_plain_band(tmp_p
     torch.testing.assert_close(loaded(x, position), model(x, position), rtol=0, atol=0)
 
 
-def test_a_network_saved_before_the_gate_existed_loads_with_the_old_cap_and_no_gate(tmp_path):
+def test_a_network_saved_before_the_gate_existed_loads_with_no_gate(tmp_path):
     model = target_network(c=1.3)
     model.save(tmp_path / "old.pth")
     checkpoint = torch.load(tmp_path / "old.pth", weights_only=True)
-    for key in ("rho_max", "init_rho", "gate_width"):
+    for key in ("init_rho", "gate_width"):
         del checkpoint["hparams"][key]
     torch.save(checkpoint, tmp_path / "old.pth")
     loaded, _ = hm.BandNetwork.load(tmp_path / "old.pth")
-    assert loaded.rho_max == hm.RHO_MAX and loaded.gate_width is None
+    assert loaded.gate_width is None
     x, position = one_date(n=3), torch.tensor([-0.9, 0.0, -0.4], dtype=torch.float64)
     torch.testing.assert_close(loaded(x, position), model(x, position), rtol=0, atol=0)
 
 
-# the cap, the starting rho and the gate
+def resaved(model, tmp_path, n_features=None, **hparams):
+    """Save `model`, then rewrite its checkpoint as an older code would have saved it: another feature count, or
+    extra hparams. Returns the path."""
+    path = tmp_path / "old.pth"
+    model.save(path)
+    checkpoint = torch.load(path, weights_only=True)
+    checkpoint["hparams"] |= hparams
+    if n_features is not None:
+        checkpoint["n_features"] = n_features
+    torch.save(checkpoint, path)
+    return path
 
 
-@pytest.mark.parametrize(("rho_max", "init_rho"), [(0.9, 0.5), (1.0, 0.5), (1.0, 0.95), (0.9, 0.006)])
-def test_init_rho_is_the_untrained_rho_for_every_input(rho_max, init_rho):
-    model = make_network(learn_target=True, rho_max=rho_max, init_rho=init_rho)
+def test_a_network_saved_with_the_cap_as_a_setting_loads_unchanged_at_that_cap(tmp_path):
+    # rounds 3 to 5 stored rho_max = 0.9 in their hparams: they must keep loading, with the same positions
+    model = target_network(c=1.3)
+    loaded, _ = hm.BandNetwork.load(resaved(model, tmp_path, rho_max=hm.RHO_MAX))
+    x, position = one_date(n=3), torch.tensor([-0.9, 0.0, -0.4], dtype=torch.float64)
+    torch.testing.assert_close(loaded(x, position), model(x, position), rtol=0, atol=0)
+
+
+def test_a_network_trained_at_another_cap_is_refused(tmp_path):
+    # loaded at RHO_MAX it would trade to another target than it was trained for, without a word
+    with pytest.raises(ValueError, match="cap on rho of 1.0"):
+        hm.BandNetwork.load(resaved(target_network(), tmp_path, rho_max=1.0))
+
+
+def test_a_network_that_reads_the_boundary_distance_is_refused(tmp_path):
+    # the 7th feature no longer exists, so such a network cannot be fed: say why rather than fail on a shape
+    with pytest.raises(ValueError, match="boundary distance"):
+        hm.BandNetwork.load(resaved(make_network(), tmp_path, n_features=7))
+
+
+# the starting rho and the gate
+
+
+@pytest.mark.parametrize("init_rho", [0.5, 0.85, 0.006])
+def test_init_rho_is_the_untrained_rho_for_every_input(init_rho):
+    model = make_network(learn_target=True, init_rho=init_rho)
     x, position = one_date(n=4), torch.tensor([-2.0, -0.4, 0.0, 1.0], dtype=torch.float64)
     # float32 network: its logit is exact to ~1e-7
     torch.testing.assert_close(
         model.target_fraction(x, position), torch.full((4,), init_rho, dtype=torch.float64), rtol=1e-6, atol=0
     )
-
-
-def test_at_a_cap_of_one_a_saturated_target_trades_to_delta():
-    model = make_network(learn_target=True, rho_max=1.0)
-    with torch.no_grad():
-        model.net[-1].bias.copy_(torch.tensor([logit_of_half_width(0.05), logit_of_half_width(0.07), 50.0]))
-    out = model(one_date(n=1, delta=-0.4), torch.tensor([-0.9], dtype=torch.float64))
-    # sigmoid(50) rounds to 1 in float32, so the target is the edge plus all of the way to delta
-    assert out.item() == pytest.approx(-0.4, abs=1e-12)
 
 
 def test_the_gate_returns_a_trade_with_the_same_positions():
@@ -450,14 +468,8 @@ def test_the_gate_width_setter_validates_and_the_width_is_not_saved(tmp_path):
 # network_hedger
 
 
-def test_network_hedger_reads_the_features_the_network_was_built_for():
-    batch = make_batch()
-    with_boundary = hm.BandNetwork(torch.zeros(7), torch.ones(7))
-    hedger = hm.network_hedger(with_boundary, boundary_input=True)
-    torch.testing.assert_close(hedger.features(batch, STRIKE), hm.hedge_inputs(batch, STRIKE, boundary_input=True))
-    assert hedger.policy is with_boundary
-
-
-def test_network_hedger_refuses_features_the_network_does_not_read():
-    with pytest.raises(ValueError, match="reads 6 features"):
-        hm.network_hedger(hm.BandNetwork(torch.zeros(6), torch.ones(6)), boundary_input=True)
+def test_network_hedger_pairs_the_network_with_its_features():
+    batch, model = make_batch(), make_network()
+    hedger = hm.network_hedger(model)
+    torch.testing.assert_close(hedger.features(batch, STRIKE), hm.hedge_inputs(batch, STRIKE))
+    assert hedger.policy is model

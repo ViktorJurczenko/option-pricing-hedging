@@ -2,7 +2,6 @@
 
 import io
 import math
-from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -176,14 +175,6 @@ def test_the_network_is_scored_as_its_checkpoint_hedges(banks, checkpoint):
     model, _ = BandNetwork.load(checkpoint)
     outcome = hedge_bank(network_hedger(model), bank(banks["test"]), cfg.hedging, cfg.batch_size)
     assert report.metrics[NETWORK] == pytest.approx(summarize(outcome, cfg.risk))
-
-
-def test_a_network_trained_with_the_boundary_input_reads_it_at_test(banks, tmp_path):
-    # The stored config says the network reads 7 features; ignoring it would feed 6 and raise.
-    path = tmp_path / "policy.pth"
-    train_hedging_model(banks["train"], banks["val"], replace(TRAIN, boundary_input=True), path)
-    report = evaluate_hedgers(banks["test"], banks["val"], path, config())
-    assert math.isfinite(report.metrics[NETWORK]["cvar"])
 
 
 def test_a_network_is_never_tested_on_its_training_paths(banks, checkpoint):

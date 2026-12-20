@@ -39,7 +39,7 @@ from optionpricing.hedging.pnl import HedgeOutcome, HedgeSettings, Policy
 from optionpricing.hedging.risk import RiskMeasure, cvar, entropic, variance
 from optionpricing.ml.hedging.hedge_dataset import HedgeDataset, Hedger, check_compatible, hedge_bank
 from optionpricing.ml.hedging.hedge_model import BandNetwork, network_hedger
-from optionpricing.ml.hedging.hedge_training import BATCH_SIZE, HedgeTrainConfig
+from optionpricing.ml.hedging.hedge_training import BATCH_SIZE
 
 # The names of the hedgers in an `EvalReport`, in the order they are reported.
 NO_HEDGE, DELTA, BAND, WHALLEY_WILMOTT, NETWORK = "no hedge", "delta", "band", "whalley-wilmott", "network"
@@ -219,7 +219,7 @@ def evaluate_hedgers(
         model, extra = BandNetwork.load(checkpoint_path)
         check_compatible(extra["bank_settings"], test.settings)
         model.eval()
-        network = network_hedger(model, HedgeTrainConfig.from_dict(extra["config"]).boundary_input)
+        network = network_hedger(model)
     families = {
         BAND: (lambda h: band_hedge(h, config.band_target), config.band_widths),
         WHALLEY_WILMOTT: (

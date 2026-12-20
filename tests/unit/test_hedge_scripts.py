@@ -57,7 +57,6 @@ NON_DEFAULT_FLAGS = {
     "width": "16",
     "init_half_width": "0.05",
     "activation": "tanh",
-    "rho_max": "1",
     "init_rho": "0.5",
     "gate_width": "0.01",
     "epochs": "3",
@@ -71,9 +70,7 @@ NON_DEFAULT_CONFIG = HedgeTrainConfig(
     init_half_width=0.05,
     activation="tanh",
     learn_target=True,
-    rho_max=1.0,
     init_rho=0.5,
-    boundary_input=True,
     gate_width=0.01,
     hedging=HedgeSettings(rebalance_every=5, settlement="physical", proportional=0.01, fixed=0.5, kappa=0.02),
     risk=RiskMeasure("entropic", alpha=0.9, lam=2.0),
@@ -95,7 +92,6 @@ def test_train_hedge_has_a_flag_for_every_config_field_that_reaches_the_config()
     argv = [token for name, value in NON_DEFAULT_FLAGS.items() for token in (f"--{name}", value)]
     argv += [
         "--learn_target",
-        "--boundary_input",
         "--rebalance_every",
         "5",
         "--settlement",

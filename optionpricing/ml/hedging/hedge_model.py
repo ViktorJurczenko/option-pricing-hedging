@@ -11,18 +11,18 @@ width everywhere and the policy starts as the delta hedge (`docs/results/hedging
 network").
 
 With `learn_target`, a third output `c_k` sets where a position that leaves the band is moved to: its edge,
-then a fraction `ρ_k = ρ_max sigmoid(c_k)` of the way on to delta,
+then a fraction `ρ_k = RHO_MAX sigmoid(c_k)` of the way on to delta,
 
     δ_k = e_k + ρ_k (Δ_k - e_k),   e_k = clamp(δ_{k-1}, Δ_k + l_k, Δ_k + u_k)
 
 `ρ` = 0 is the plain band, which trades to the edge (the better target under proportional costs), and `ρ`
 near 1 trades to delta (the better one under a fixed fee, BUGS.md B-044). Without a gate the trade decision
 has no gradient, so the edges learn only through the point the position is moved to, and that point moves by
-`1 - ρ` times the edge's move. The default cap `ρ_max` = 0.9 keeps that factor at 0.1 or more.
+`1 - ρ` times the edge's move. The cap `RHO_MAX` = 0.9 keeps that factor at 0.1 or more.
 
 With a `gate_width`, the decision to trade is straight-through (`trades.band_trade`) and the network returns a
 `Trade`, so a fee saved on a later date reaches `ρ` and the edges (BUGS.md B-046). The edges then also learn
-through how often the band is crossed, and the cap can go up to 1.
+through how often the band is crossed.
 
 Every trade goes through `band_trade`, the rule the band baselines use too.
 
@@ -57,38 +57,32 @@ from optionpricing.ml.surrogate.tree.tree_model import ACTIVATIONS
 # - sigma, rate: the contract's volatility and risk-free rate, per year.
 # - delta: the surrogate's dV/dS of the put, in shares (in [-1, 0]). The band is centred on it.
 # - gamma: the surrogate's d2V/dS2 of the put, in shares per dollar.
-# - boundary_distance (optional): ln(S_k / S*(T - t_k)), how far the spot is above the exercise boundary.
+# The distance to the exercise boundary was an optional 7th feature. It added at most a cent of CVaR, since it is a
+# function of the others (docs/results/hedging-results.md, "The boundary input adds at most a cent"), so it went.
 FEATURES = ("log_moneyness", "time_left", "sigma", "rate", "delta", "gamma")
-BOUNDARY_FEATURE = "boundary_distance"
 DELTA = FEATURES.index("delta")
 # Tag of the files `BandNetwork.save` writes, so `load` refuses anything else.
 FORMAT = "hedge_policy"
-# The default largest fraction of the way from the band's edge to delta a trade can go (`learn_target`).
-# Without a gate the edges' gradient is scaled by 1 - ρ, so this keeps at least a tenth of it, while the target
-# stays within 10% of the half-width from delta.
+# The largest fraction of the way from the band's edge to delta a trade can go (`learn_target`). Without a gate
+# the edges' gradient is scaled by 1 - ρ, so this keeps at least a tenth of it, while the target stays within 10%
+# of the half-width from delta. Every network so far was trained at this cap, so it is no longer a setting.
 RHO_MAX = 0.9
 # Initial bias of the target logit: ρ = 0.9 sigmoid(-5) = 0.006, so the untrained network trades to the edge
 # like the plain band.
 TARGET_LOGIT = -5.0
 
 
-def feature_names(boundary_input: bool) -> tuple[str, ...]:
-    """The rows of `hedge_inputs`, with the boundary distance last when `boundary_input` is on."""
-    return (*FEATURES, BOUNDARY_FEATURE) if boundary_input else FEATURES
-
-
-def hedge_inputs(batch: dict[str, torch.Tensor], strike: float, boundary_input: bool = False) -> torch.Tensor:
+def hedge_inputs(batch: dict[str, torch.Tensor], strike: float) -> torch.Tensor:
     """Stack a batch of scenarios into the `inputs` tensor `hedge_pnl` slices for the network.
 
     Args:
         batch: a batch of `HedgeDataset` items (indexed with a tensor or list), holding `spot`, `delta`,
-            `gamma`, `boundary` and `time_left` of shape `(nb_scenarios, n_days)` and `sigma`, `rate` of shape
+            `gamma` and `time_left` of shape `(nb_scenarios, n_days)` and `sigma`, `rate` of shape
             `(nb_scenarios,)`.
         strike: the bank's strike, in dollars, > 0.
-        boundary_input: add the distance to the exercise boundary as a last row.
 
     Returns:
-        A tensor of shape `(nb_scenarios, len(feature_names(boundary_input)), n_days)`, in the batch's dtype.
+        A tensor of shape `(nb_scenarios, len(FEATURES), n_days)`, in the batch's dtype.
         Days from a scenario's `τ` on may be NaN: `hedge_pnl` never shows them to the policy.
 
     Raises:
@@ -107,14 +101,10 @@ def hedge_inputs(batch: dict[str, torch.Tensor], strike: float, boundary_input: 
         batch["delta"],
         batch["gamma"],
     ]
-    if boundary_input:
-        rows.append(torch.log(spot / batch["boundary"]))
     return torch.stack(rows, dim=1)
 
 
-def fit_feature_stats(
-    dataset: HedgeDataset, boundary_input: bool = False, chunk_size: int = 4096
-) -> tuple[torch.Tensor, torch.Tensor]:
+def fit_feature_stats(dataset: HedgeDataset, chunk_size: int = 4096) -> tuple[torch.Tensor, torch.Tensor]:
     """Mean and standard deviation of each feature over the hedge dates of a bank, to standardize the inputs.
 
     Only days before each scenario's `τ` count, the days the policy is called on. The bank is read in chunks of
@@ -123,7 +113,6 @@ def fit_feature_stats(
 
     Args:
         dataset: a `HedgeDataset`, the training bank.
-        boundary_input: whether the boundary distance is a feature.
         chunk_size: scenarios read at a time, >= 1.
 
     Returns:
@@ -134,13 +123,13 @@ def fit_feature_stats(
     """
     if chunk_size < 1:
         raise ValueError(f"chunk_size must be >= 1, got {chunk_size}")
-    n_features = len(feature_names(boundary_input))
+    n_features = len(FEATURES)
     total = torch.zeros(n_features, dtype=torch.float64)
     total_sq = torch.zeros(n_features, dtype=torch.float64)
     count = 0
     for start in range(0, len(dataset), chunk_size):
         batch = dataset[torch.arange(start, min(start + chunk_size, len(dataset)))]
-        inputs = hedge_inputs(batch, dataset.strike, boundary_input).to(torch.float64)
+        inputs = hedge_inputs(batch, dataset.strike).to(torch.float64)
         hedge_day = torch.arange(inputs.shape[2]) < batch["tau"][:, None]  # (nb_scenarios, n_days)
         values = inputs.permute(0, 2, 1)[hedge_day]  # (n_hedge_dates, n_features)
         total += values.sum(dim=0)
@@ -163,8 +152,7 @@ class BandNetwork(nn.Module):
     held, which matters under costs: the best trade depends on where the hedge already is.
 
     Args:
-        mean, std: the features' statistics (`fit_feature_stats`), shape `(n_features,)`. Their length sets the
-            number of features, `len(feature_names(boundary_input))`.
+        mean, std: the features' statistics (`fit_feature_stats`), shape `(len(FEATURES),)`.
         depth: number of hidden layers, >= 1.
         width: units per hidden layer, >= 1.
         activation: a key of `ACTIVATIONS`. Nothing differentiates the band with respect to the inputs (unlike
@@ -176,18 +164,17 @@ class BandNetwork(nn.Module):
             step, so the band would take longer to open.
         learn_target: add the third output `ρ`, so a trade can go past the edge toward delta. Off, the network
             trades to the edge, as networks saved before the option did.
-        rho_max: the cap on `ρ`, in (0, 1].
-        init_rho: `ρ` for every input at the start, in (0, `rho_max`). None starts its logit at
-            `TARGET_LOGIT`, `ρ` = 0.006 at the default cap, as networks saved before the option did.
+        init_rho: `ρ` for every input at the start, in (0, `RHO_MAX`). None starts its logit at
+            `TARGET_LOGIT`, `ρ` = 0.006, as networks saved before the option did.
         gate_width: `η` of `band_trade`, the width in shares of the trade decision's straight-through slope,
             positive and finite. None keeps the hard decision, and `forward` returns a bare position. It only
             changes gradients, never a position, and can be changed between steps (`gate_width` attribute).
             It is a training setting, so `save` does not keep it: a loaded network has no gate.
 
     Raises:
-        ValueError: if `mean` and `std` differ in shape or are not 1-D with at least `DELTA + 1` entries, a std
-            is not positive, `depth` or `width` < 1, `activation` is unknown, `init_logit` is not finite,
-            `rho_max` is outside (0, 1], `init_rho` outside (0, `rho_max`), or `gate_width` is invalid.
+        ValueError: if `mean` and `std` are not both of shape `(len(FEATURES),)`, a std is not positive,
+            `depth` or `width` < 1, `activation` is unknown, `init_logit` is not finite, `init_rho` is outside
+            (0, `RHO_MAX`), or `gate_width` is invalid.
     """
 
     def __init__(
@@ -199,16 +186,16 @@ class BandNetwork(nn.Module):
         init_logit: float = -5.0,
         activation: str = "silu",
         learn_target: bool = False,
-        rho_max: float = RHO_MAX,
         init_rho: float | None = None,
         gate_width: float | None = None,
     ):
         super().__init__()
         mean = torch.as_tensor(mean, dtype=torch.float32)
         std = torch.as_tensor(std, dtype=torch.float32)
-        if mean.ndim != 1 or mean.shape != std.shape or len(mean) <= DELTA:
+        if mean.shape != (len(FEATURES),) or std.shape != mean.shape:
             raise ValueError(
-                f"mean and std must be 1-D of the same length > {DELTA}, got {tuple(mean.shape)} and {tuple(std.shape)}"
+                f"mean and std must have shape ({len(FEATURES)},), one entry per feature, got {tuple(mean.shape)} "
+                f"and {tuple(std.shape)}"
             )
         if not torch.all(std > 0):
             raise ValueError("every std must be > 0")
@@ -218,17 +205,14 @@ class BandNetwork(nn.Module):
             raise ValueError(f"init_logit must be finite, got {init_logit}")
         if activation not in ACTIVATIONS:
             raise ValueError(f"activation must be one of {tuple(ACTIVATIONS)}, got {activation!r}")
-        if not 0 < rho_max <= 1:
-            raise ValueError(f"rho_max must be in (0, 1], got {rho_max}")
-        if init_rho is not None and not 0 < init_rho < rho_max:
-            raise ValueError(f"init_rho must be None or in (0, rho_max = {rho_max}), got {init_rho}")
+        if init_rho is not None and not 0 < init_rho < RHO_MAX:
+            raise ValueError(f"init_rho must be None or in (0, RHO_MAX = {RHO_MAX}), got {init_rho}")
         self.hparams = {
             "depth": depth,
             "width": width,
             "init_logit": init_logit,
             "activation": activation,
             "learn_target": learn_target,
-            "rho_max": rho_max,
             "init_rho": init_rho,
             "gate_width": None,
         }
@@ -245,7 +229,7 @@ class BandNetwork(nn.Module):
             out.weight.zero_()  # the same band (and target) for every input at the start
             out.bias[:2].fill_(init_logit)
             if learn_target:
-                fraction = None if init_rho is None else init_rho / rho_max
+                fraction = None if init_rho is None else init_rho / RHO_MAX
                 out.bias[2] = TARGET_LOGIT if fraction is None else math.log(fraction / (1 - fraction))
         self.net = nn.Sequential(*layers, out)
 
@@ -253,11 +237,6 @@ class BandNetwork(nn.Module):
     def learn_target(self) -> bool:
         """Whether the network has the target output `ρ`."""
         return self.hparams["learn_target"]
-
-    @property
-    def rho_max(self) -> float:
-        """The cap on `ρ`."""
-        return self.hparams["rho_max"]
 
     @property
     def gate_width(self) -> float | None:
@@ -270,18 +249,13 @@ class BandNetwork(nn.Module):
             raise ValueError(f"gate_width must be None or positive and finite, got {value}")
         self.hparams["gate_width"] = value
 
-    @property
-    def n_features(self) -> int:
-        """Number of feature rows the network reads (6, or 7 with the boundary distance)."""
-        return len(self.mean)
-
     def _outputs(
         self, inputs: torch.Tensor, position: torch.Tensor
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]:
         """`(lower, upper, ρ)` for one hedge date, `ρ` None without `learn_target`. See `band`."""
-        if inputs.ndim != 2 or inputs.shape[1] != self.n_features or position.shape != inputs.shape[:1]:
+        if inputs.ndim != 2 or inputs.shape[1] != len(FEATURES) or position.shape != inputs.shape[:1]:
             raise ValueError(
-                f"inputs must have shape (nb_scenarios, {self.n_features}) and position (nb_scenarios,), got "
+                f"inputs must have shape (nb_scenarios, {len(FEATURES)}) and position (nb_scenarios,), got "
                 f"{tuple(inputs.shape)} and {tuple(position.shape)}"
             )
         dtype = self.mean.dtype
@@ -290,7 +264,7 @@ class BandNetwork(nn.Module):
         x = torch.cat([(inputs.to(dtype) - self.mean) / self.std, held], dim=1)
         logits = self.net(x).to(inputs.dtype)
         delta = inputs[:, DELTA]
-        rho = self.rho_max * torch.sigmoid(logits[:, 2]) if self.learn_target else None
+        rho = RHO_MAX * torch.sigmoid(logits[:, 2]) if self.learn_target else None
         return delta - F.softplus(logits[:, 0]), delta + F.softplus(logits[:, 1]), rho
 
     def band(self, inputs: torch.Tensor, position: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
@@ -304,7 +278,7 @@ class BandNetwork(nn.Module):
         return lower, upper
 
     def target_fraction(self, inputs: torch.Tensor, position: torch.Tensor) -> torch.Tensor:
-        """`ρ`, the fraction of the way from the edge to delta a trade goes, in `[0, rho_max)`. Shape
+        """`ρ`, the fraction of the way from the edge to delta a trade goes, in `[0, RHO_MAX)`. Shape
         `(nb_scenarios,)`, all zeros without `learn_target`. Arguments as `band`."""
         lower, _, rho = self._outputs(inputs, position)
         return torch.zeros_like(lower) if rho is None else rho
@@ -335,7 +309,7 @@ class BandNetwork(nn.Module):
             {
                 "format": FORMAT,
                 "hparams": {**self.hparams, "gate_width": None},
-                "n_features": self.n_features,
+                "n_features": len(FEATURES),
                 "state_dict": self.state_dict(),
                 "extra": extra,
             },
@@ -346,34 +320,35 @@ class BandNetwork(nn.Module):
     def load(cls, path: str | os.PathLike) -> tuple["BandNetwork", dict]:
         """Rebuild a network saved by `save`. Returns `(network, extra)`.
 
+        A network saved while the cap on `ρ` was a setting stored it. At the cap every network used, `RHO_MAX`,
+        it is dropped and the network loads unchanged.
+
         Raises:
-            ValueError: if the file was not written by `BandNetwork.save`.
+            ValueError: if the file was not written by `BandNetwork.save`, or the network reads the boundary
+                distance or was trained at another cap on `ρ`, two options since removed.
         """
         checkpoint = torch.load(path, map_location="cpu", weights_only=True)
         if not isinstance(checkpoint, dict) or checkpoint.get("format") != FORMAT:
             raise ValueError(f"'{path}' is not a hedge policy (BandNetwork.save, format '{FORMAT}')")
         n = checkpoint["n_features"]
-        model = cls(torch.zeros(n), torch.ones(n), **checkpoint["hparams"])
+        if n != len(FEATURES):
+            raise ValueError(
+                f"'{path}' reads {n} features, not {len(FEATURES)}: it was trained with the boundary distance, an "
+                "input since removed. Train it again, or score it with the code of its time (git history)."
+            )
+        hparams = dict(checkpoint["hparams"])
+        rho_max = hparams.pop("rho_max", RHO_MAX)
+        if rho_max != RHO_MAX:
+            raise ValueError(
+                f"'{path}' was trained at a cap on rho of {rho_max}, not {RHO_MAX}: the cap is no longer a "
+                "setting. Score it with the code of its time (git history)."
+            )
+        model = cls(torch.zeros(n), torch.ones(n), **hparams)
         model.load_state_dict(checkpoint["state_dict"])
         return model, checkpoint["extra"]
 
 
-def network_hedger(model: BandNetwork, boundary_input: bool = False) -> Hedger:
-    """The band network with its own features (`hedge_inputs`), the boundary distance included if it reads it.
-
-    Args:
-        model: the network.
-        boundary_input: whether the network was trained with the boundary distance, as its training config says.
-
-    Returns:
-        The `Hedger`, for `hedge_batch` and `hedge_bank`.
-
-    Raises:
-        ValueError: if `boundary_input` does not match the network's number of features.
-    """
-    expected = len(feature_names(boundary_input))
-    if model.n_features != expected:
-        raise ValueError(
-            f"the network reads {model.n_features} features, but boundary_input={boundary_input} gives {expected}"
-        )
-    return Hedger(model, lambda batch, strike: hedge_inputs(batch, strike, boundary_input))
+def network_hedger(model: BandNetwork) -> Hedger:
+    """The band network with its own features (`hedge_inputs`), as a `Hedger` for `hedge_batch` and
+    `hedge_bank`."""
+    return Hedger(model, hedge_inputs)

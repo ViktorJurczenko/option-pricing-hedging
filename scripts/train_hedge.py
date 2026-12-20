@@ -12,7 +12,7 @@ import time
 from dataclasses import asdict
 from pathlib import Path
 
-from optionpricing.ml.hedging.hedge_model import ACTIVATIONS
+from optionpricing.ml.hedging.hedge_model import ACTIVATIONS, RHO_MAX
 from optionpricing.ml.hedging.hedge_training import HedgeTrainConfig, train_hedging_model
 from scripts.hedge_flags import add_settings_arguments, describe_score, describe_settings, resolve_settings
 
@@ -73,24 +73,16 @@ def add_arguments(parser):
         "--activation", default=defaults.activation, choices=sorted(ACTIVATIONS), help="Hidden-layer activation."
     )
     group.add_argument(
-        "--boundary_input",
-        action="store_true",
-        help="Add the distance to the exercise boundary as an 8th input.",
-    )
-    group.add_argument(
         "--learn_target",
         action="store_true",
-        help="Add a third output rho: a trade goes to the band's edge, then a fraction rho (up to --rho_max) of "
+        help=f"Add a third output rho: a trade goes to the band's edge, then a fraction rho (up to {RHO_MAX}) of "
         "the way on to delta. Off, it stops at the edge.",
-    )
-    group.add_argument(
-        "--rho_max", default=defaults.rho_max, type=float, help="Cap on rho (--learn_target), in (0, 1]."
     )
     group.add_argument(
         "--init_rho",
         default=defaults.init_rho,
         type=float,
-        help="rho for every input at the start (--learn_target), in (0, --rho_max). Default: 0.006 at a cap of 0.9.",
+        help=f"rho for every input at the start (--learn_target), in (0, {RHO_MAX}). Default: 0.006.",
     )
     group.add_argument(
         "--gate_width",
@@ -127,9 +119,7 @@ def train_config(args) -> HedgeTrainConfig:
         "init_half_width",
         "activation",
         "learn_target",
-        "rho_max",
         "init_rho",
-        "boundary_input",
         "gate_width",
         "epochs",
         "batch_size",

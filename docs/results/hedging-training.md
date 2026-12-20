@@ -80,9 +80,11 @@ This is the no-transaction band network of Imaki et al. (2021). I chose it for t
 
 ## The inputs
 
-On day $k$ the network sees seven features: $\ln(S_k/K)$, the time left $T - t_k$, $\sigma$, $r$, the surrogate's $\Delta_k$ and $\Gamma_k$, and its own previous position $\delta_{k-1}$. An optional 8th input, the distance to the exercise boundary $\ln\big(S_k / S^{\ast}(T - t_k)\big)$, is switched on by a flag.
+On day $k$ the network sees seven features: $\ln(S_k/K)$, the time left $T - t_k$, $\sigma$, $r$, the surrogate's $\Delta_k$ and $\Gamma_k$, and its own previous position $\delta_{k-1}$.
 
-All of them except $\delta_{k-1}$ depend only on the path, so they are computed once, when the dataset is generated. $\delta_{k-1}$ is needed because under costs the best trade depends on the position already held. The boundary input is optional so that an experiment can train with and without it, against an optimal holder and a late one, and measure whether the network learns from it.
+All of them except $\delta_{k-1}$ depend only on the path, so they are computed once, when the dataset is generated. $\delta_{k-1}$ is needed because under costs the best trade depends on the position already held.
+
+**Why no boundary input.** An 8th input, the distance to the exercise boundary $\ln\big(S_k / S^{\ast}(T - t_k)\big)$, was an option. With an optimal holder and a late one, it moved the CVaR by at most a cent ([hedging-results.md, The boundary input adds at most a cent](hedging-results.md#the-boundary-input-adds-at-most-a-cent)). Per unit of strike, the boundary is a function of $T - t_k$, $r$ and $\sigma$, so the distance is a function of inputs the network already has. The option was removed. It could come back under stochastic volatility, where the boundary also depends on the variance.
 
 ## The exercise boundary
 
@@ -377,11 +379,13 @@ Pinned by `tests/unit/test_pnl.py::test_the_gate_lets_a_fee_three_dates_ahead_re
 |---|---|---|
 | `band_trade(position, lower, upper, target, gate_width)` | `optionpricing/hedging/trades.py` | The one rule by which a band holds or trades. Returns a `Trade(position, planned, indicator)`. The network and the band baselines (`band_hedge`, `whalley_wilmott`) all call it. |
 | `hedge_pnl` | `optionpricing/hedging/pnl.py` | A policy may return a `Trade`. The cost is then `transaction_cost(planned, S, ..., indicator=indicator)` = `indicator * (ε |planned| S + f)`. A bare position keeps the old path (`no_hedge`, `delta_hedge`, the baselines, a network without a gate). |
-| `BandNetwork(..., rho_max, init_rho, gate_width)` | `optionpricing/ml/hedging/hedge_model.py` | `rho_max` the cap on $\rho$, in (0, 1], default 0.9. `init_rho` the starting $\rho$, default None (the old start, 0.006). `gate_width` = $\eta$, default None (no gate, returns a bare position). The width is a training setting and is not saved, so a loaded network has no gate. Old checkpoints load unchanged. |
-| `HedgeTrainConfig.gate_width`, `rho_max`, `init_rho` | `optionpricing/ml/hedging/hedge_training.py` | $\eta$ is constant over the run. |
-| `--gate_width`, `--rho_max`, `--init_rho` | `python main.py train-hedge` | The same, as flags. |
+| `BandNetwork(..., init_rho, gate_width)` | `optionpricing/ml/hedging/hedge_model.py` | `init_rho` the starting $\rho$, default None (the old start, 0.006). `gate_width` = $\eta$, default None (no gate, returns a bare position). The width is a training setting and is not saved, so a loaded network has no gate. The cap on $\rho$ is the constant `RHO_MAX` = 0.9. |
+| `HedgeTrainConfig.gate_width`, `init_rho` | `optionpricing/ml/hedging/hedge_training.py` | $\eta$ is constant over the run. |
+| `--gate_width`, `--init_rho` | `python main.py train-hedge` | The same, as flags. |
 
-**Why $\rho$ can now start at 0.5 and be capped at 1.** The cap at 0.9 was there because without a gate the edges learned only through the target, scaled by $1 - \rho$. With the gate they also learn through how often the band is crossed. Starting at 0.5 lets training move $\rho$ either way, so its direction checks the gradient: up under the fee, down under 1% alone.
+**Why $\rho$ can now start at 0.5.** Starting at 0.5 lets training move $\rho$ either way, so its direction checks the gradient: up under the fee, down under 1% alone.
+
+**Why the cap stays at 0.9.** The cap was there because without a gate the edges learn only through the target, scaled by $1 - \rho$. With the gate they also learn through how often the band is crossed, so a cap of 1 became possible, and the cap was a setting (`--rho_max`) for a while. No run ever used another value, so it went back to a constant. A checkpoint that stores the cap at 0.9 still loads, and one at another cap is refused.
 
 **$\eta$ is a bias-variance knob,** like $\kappa$. A small $\eta$ gives a gradient only to positions very near an edge, a large one to positions far inside too. It is chosen by a check (round 4 tries 3 values).
 
@@ -595,6 +599,28 @@ Each cell is the range over seeds of the median $\rho$ on the network's test tra
 - **At $\eta$ = 0.1, $\rho$ stays at its start.** Yet this width has the best tail. Whether $\rho$ is held by its start or has a flat optimum near 0.5 was open. Round 5 sweeps the start: $\rho$ leaves it and the optimum is flat between about 0.45 and 0.7 ([Round 5](#round-5-the-start-of-rho-the-gate-and-longer-training-draft)).
 - **Under proportional costs $\rho$ stays near 0, as it should.**
 
+### $\eta$ = 0.3 against $\eta$ = 0.1 under the fee, path by path
+
+The table above compares the two widths by their seed means. Scored on the same test paths, each seed's pair of networks also gives a paired bootstrap SE for every gap, and the tail beyond 95% can be compared. The values are seed means. A gap is $\eta$ = 0.3 minus $\eta$ = 0.1, so a positive gap on a P&L quantity means $\eta$ = 0.3 is better. The pooled gap treats the 4 seeds' paths as one sample.
+
+| Quantity | $\eta$ = 0.1 ($) | $\eta$ = 0.3 ($) | Gap, pooled ($) | Gap, range over seeds ($) |
+|---|--:|--:|--:|---|
+| Mean P&L | −1.898 | −1.649 | +0.248 ± 0.004 | +0.21 to +0.31 |
+| Std | 1.467 | 1.622 | +0.155 ± 0.004 | +0.09 to +0.22 |
+| VaR 95% | −4.042 | −4.028 | +0.015 ± 0.012 | −0.06 to +0.07 |
+| CVaR 95% | −4.655 | −4.701 | −0.045 ± 0.016 | −0.09 to −0.02 |
+| CVaR 99% | −5.674 | −5.804 | −0.132 ± 0.040 | −0.22 to −0.08 |
+
+On the pooled paths, the worst 0.1% of P&Ls starts at −6.52 for $\eta$ = 0.1 and −6.76 for $\eta$ = 0.3. The median is −2.02 and −1.78, and the best 5% starts at +0.73 and +1.25.
+
+- **The mean gain is the fees saved.** $\eta$ = 0.3 trades a third less (6.1 trades per path against 9.3), and its costs are lower by <span>$</span>0.25, the same as the mean's gain.
+- **The 95% tail gap is small but real.** It is 2.8 pooled SEs, and $\eta$ = 0.3 is behind on every seed. The VaR at 95% is a tie, so the gap sits beyond it.
+- **The gap grows deeper in the tail.** <span>$</span>0.05 at 95%, <span>$</span>0.13 at 99%, <span>$</span>0.24 at the worst 0.1%.
+- **Part of the higher std is upside.** The best 5% of paths gain <span>$</span>0.52. On each seed, $\eta$ = 0.3 has the better P&L on 55 to 62% of the paths. Both widths have a lower std than Whalley-Wilmott, 1.697.
+- **Which width is better depends on how the mean is weighed against the tail.** Both networks are trained on CVaR 95%, and $\eta$ only shapes the gradient, yet $\eta$ = 0.3 lands on a cheaper point of that trade-off. Round 6 (`.claude/PLAN.md`, Hedging rebuild) trains $\eta$ = 0.1 at a lower CVaR level, to see whether it reaches $\eta$ = 0.3's mean with a better tail.
+
+**Source.** `artifacts/runs/hedging/2026-12-19_round4/analysis/eta_paired.py` (about 10 min, 400 resamples), output in `artifacts/runs/hedging/2026-12-19_round4/analysis/eta_paired.txt`.
+
 ### Against the good-hedger list
 
 The list is in [`.claude/PLAN.md`, Hedging rebuild](../../.claude/PLAN.md#hedging-rebuild). The mean P&L and std count as no worse within 10% of the best band's. A CVaR-trained hedger gives up a little mean or std for its tail, and the tolerance accepts that while it stays small.
@@ -725,7 +751,7 @@ Every hedger is tested on the same paths, so their differences come from the hed
 | Paths (daily), contracts, premiums | Rebalancing frequency (weekly dates are a subset of the daily ones) |
 | Surrogate delta and gamma per day | Cost rates $\varepsilon$ and $f$, and $\kappa$ |
 | Boundary and $\tau$, from the chosen method | Settlement, risk measure, $\alpha$ or $\lambda$ |
-| Metadata | Network size, learning rates, the boundary input |
+| Metadata | Network size, learning rate, the gate's width, the target and its start |
 
 **Why three steps.** Every choice can be changed at its own step without redoing the others. One dataset serves many experiments, and a policy can be tested at costs it wasn't trained on. Computing the surrogate features once matters, because 50,000 paths × 365 days is about 18 million surrogate queries. The last week before expiry is outside the surrogate's domain ($T$ ≥ 1 week) and goes to its tree route, which takes most of the generation time. It is paid once ([Dataset checks](hedging-results.md#dataset-checks)).
 

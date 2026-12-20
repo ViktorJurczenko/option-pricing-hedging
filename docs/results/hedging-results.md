@@ -33,7 +33,7 @@ Under a fixed fee per trade the picture changes. On average the network only tie
 | [Setting of the network experiments](#setting-of-the-network-experiments) | The banks, network, training and scoring that every experiment below shares. |
 | [The network beats the tuned bands under proportional costs](#the-network-beats-the-tuned-bands-under-proportional-costs) | The network's tail loss is about a fifth below the best band's at 1%, and about 15% below at 0.1%. |
 | [Learning rates](#learning-rates) | The network trains best at `lr` = 1e-2. The CVaR threshold's rate does not change the result at a 1% cost. |
-| [The boundary input adds at most a cent](#the-boundary-input-adds-at-most-a-cent) | The distance to the exercise boundary repeats what the network already knows, so it stays off. |
+| [The boundary input adds at most a cent](#the-boundary-input-adds-at-most-a-cent) | The distance to the exercise boundary repeats what the network already knows, so the option was removed. |
 | [A late holder changes little for a hedger](#a-late-holder-changes-little-for-a-hedger) | A holder who exercises late hurts the unhedged writer, but the network keeps its lead. |
 | [Under a fixed fee the network only ties the best band](#under-a-fixed-fee-the-network-only-ties-the-best-band) | $\kappa$ = 0.003 trains best. Its mean lead over Whalley-Wilmott trading to delta is 11 cents in round 2b and 17 cents in round 2c. A faster threshold ends the frozen start, but every run then collapses. Provisional. |
 | [Limits and open questions](#limits-and-open-questions) | The fee retrain, a band that can trade inside itself, scores per region of the family, a small positive mean, and soft actor-critic (SAC). |
@@ -298,7 +298,7 @@ Network CVaR 95% on the test bank, in dollars. "On minus off" pairs the two runs
 
 **Source.** `artifacts/runs/hedging/2026-11-18_round1/report/{cost1,bnd_tree,nobnd_late,bnd_late}_s{1..4}.json`, averaged in `artifacts/runs/hedging/2026-11-18_round1/analysis/aggregate.txt`. The paired SEs below are in `artifacts/runs/hedging/2026-11-18_round1/analysis/bootstrap.txt`.
 
-**What the table shows.** The input moves the CVaR by about half a cent, on a tail loss of several dollars. The spread between seeds is as large, and the sign differs between the two holders. A paired bootstrap of seed 1's test paths gives a difference of under a cent for both holders. So the input is worth at most a cent, and it stays off by default.
+**What the table shows.** The input moves the CVaR by about half a cent, on a tail loss of several dollars. The spread between seeds is as large, and the sign differs between the two holders. A paired bootstrap of seed 1's test paths gives a difference of under a cent for both holders. So the input is worth at most a cent. The option was removed since, and these runs are reproduced by the code of their time (last present in commit `46a7baa`).
 
 **Why it adds so little.** Per unit of strike, the boundary depends only on the time left, $r$ and $\sigma$, and the network reads all three. It also reads $\ln(S_k/K)$. The distance $\ln(S_k/S^{\ast}) = \ln(S_k/K) - \ln(S^{\ast}/K)$ is therefore a function of inputs it already has. The extra input can only spare the network from learning that function, and 50,000 paths are enough for it to learn it anyway. For the late holder, the distance that matters is to $0.95\thinspace S^{\ast}$. It differs from the input by a constant, $\ln 0.95$, so the input is just as informative there.
 
@@ -493,7 +493,7 @@ python main.py test-hedge --test_path $D/tree/hedge_test.npz --valid_path $D/tre
 | Proportional costs | `--proportional 0.01` or `0.001` | at 0.001, `--risk_aversions 0.1 0.3 0.5 0.7 1.0 1.4 2.0 3.0 10.0 20.0 30.0 50.0 100.0` | 100 |
 | Threshold rate | `--w_lr 1e-2`, `1e-1` or `3e-1` | | 100 |
 | Network rate | `--lr 1e-3`, `3e-3` or `1e-2`, `--seed 42` | | 50 |
-| Boundary input | add `--boundary_input` | | 50 |
+| Boundary input | add `--boundary_input` (removed since, last present in `46a7baa`) | | 50 |
 | Late holder | the `$D/late` banks | the `$D/late` banks | 50 |
 | Fixed fee | `--fixed 0.05 --kappa <κ>` on top of `--proportional 0.01` | once as is, once with `--band_target delta --band_widths 0 0.05 0.1 0.125 0.15 0.175 0.2 0.225 0.25 0.3 0.35 0.4 --risk_aversions 0.005 0.01 0.02 0.03 0.05 0.07 0.1 0.15 0.2 0.3 0.5 1.0` | 100 |
 | Fee retrain | as the fixed fee at `--kappa 0.003`, with `--w_lr 1e-1` | as the fixed fee | 100 |
