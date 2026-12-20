@@ -11,7 +11,7 @@ What is being worked on and what comes next. Finished workstreams move to `.clau
 
 | Workstream | Status | Next step |
 |---|---|---|
-| [Hedging rebuild](#hedging-rebuild) | active | Round 5 experiments |
+| [Hedging rebuild](#hedging-rebuild) | active | Decide how `test-hedge` picks the band target |
 | [Dividend-paying stocks](#dividend-paying-stocks) | backlog | Explain the theory to the user |
 | [Benchmark against fast American-put methods](#benchmark-against-fast-american-put-methods) | backlog | Explain the theory to the user |
 | [Longstaff-Schwartz](#longstaff-schwartz) | backlog | Check the Laguerre basis against the paper |
@@ -93,14 +93,13 @@ The pipeline mirrors the tree surrogate's: generate a dataset, train, test. The 
 - [ ] Per-bucket evaluation
   Group the test paths by maturity, volatility and moneyness (e.g. 3 × 3 × 2 buckets) and score each hedger per bucket on CVaR, mean, std, costs and trades, so a family score cannot hide a weak region. Needed to judge a good hedger ([`docs/results/hedging-results.md`, Limits and open questions](../docs/results/hedging-results.md#limits-and-open-questions)).
 - [x] Round 4 experiments
-- [ ] Round 5 experiments
-  `notes/overnight_round5.ps1`, after round 4 ([`docs/results/hedging-training.md`, Round 4](../docs/results/hedging-training.md#round-4-the-network-leads-at-every-cost-draft)). Under the fee at `η` = 0.1, `ρ` stayed at its start of 0.5, so `--init_rho` 0.1, 0.3, 0.7 and 0.85 over 4 seeds tell whether its start holds it. Most best epochs came at 37 to 50, so seeds 1 and 2 of each cost's best arm run for 75 epochs. 4 no-gate fee seeds settle whether the gate beats no gate, which still rests on one seed. 26 runs, about 6.5 h.
+- [x] Round 5 experiments
 - [ ] Decide how `test-hedge` picks the band target
   Tune the target with the width, or choose it from the costs, so the strongest band is always the one compared ([B-044](BUGS.md#b-044-fee-runs-scored-the-network-against-bands-that-trade-to-their-edge-only)). Discuss with the user before changing the code.
 - [ ] Experiments: SAC on the new P&L (optional)
   SAC retrained once on the new P&L, for one comparison, if time allows.
 - [ ] Rewrite the hedging docs once the model is done
-  `docs/results/hedging-training.md`, `docs/results/hedging-results.md` and the README rewritten together, in the house style, from the drafts written along the way: the redesign, the gate, rounds 3 and 4, and `docs/RESULTS.md`'s index entry. The README still says the network is not trained on the full banks.
+  `docs/results/hedging-training.md`, `docs/results/hedging-results.md` and the README rewritten together, in the house style, from the drafts written along the way: the redesign, the gate, rounds 3 to 5, and `docs/RESULTS.md`'s index entry. The README still says the network is not trained on the full banks.
 
 
 ## Backlog
