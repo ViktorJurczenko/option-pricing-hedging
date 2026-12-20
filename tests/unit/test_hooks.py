@@ -384,6 +384,18 @@ def test_pre_commit_check_timeouts_fit_in_the_hook_timeout():
     assert sum(pre_commit.TIMEOUTS.values()) < hook["timeout"]
 
 
+def test_every_hook_runs_the_project_venv_python_not_the_first_python_on_path():
+    # B-053: a bare `python` ran a system Python without ruff or pytest, and pre_commit blocked every commit
+    settings = json.loads((ROOT / ".claude" / "settings.json").read_text(encoding="utf-8"))
+    commands = [hook["command"] for groups in settings["hooks"].values() for group in groups for hook in group["hooks"]]
+    assert len(commands) == 4  # session start, post edit, pre commit, stop
+    venv_python = '"$CLAUDE_PROJECT_DIR/.venv/Scripts/python.exe" '
+    for command in commands:
+        assert command.startswith(venv_python), command
+        script = command.removeprefix(venv_python).strip('"').replace("$CLAUDE_PROJECT_DIR/", "")
+        assert (ROOT / script).is_file(), script
+
+
 def test_post_edit_reports_what_ruff_cannot_fix(monkeypatch, capsys):
     def fake_run(cmd):
         unfixable = "check" in cmd

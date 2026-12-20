@@ -33,6 +33,7 @@ Open and deferred issues first, then newest first.
 |---|---|---|---|---|
 | [B-046](#b-046) | The fee-trained network never learns its target output | Hedging and RL | open | 2026-12-02 |
 | [B-045](#b-045) | Fee-trained hedging networks collapse once the CVaR threshold reaches its level | Hedging and RL | open | 2026-11-30 |
+| [B-053](#b-053) | Every commit was blocked because the hooks ran a Python without ruff or pytest | Tooling and tests | fixed | 2026-12-20 |
 | [B-052](#b-052) | HedgeTrainConfig accepted True and overflowing values as a starting half-width | Hedging and RL | fixed | 2026-12-14 |
 | [B-051](#b-051) | Zero-gradient steps could set the spike guard's cap to 0 | Hedging and RL | fixed | 2026-12-14 |
 | [B-050](#b-050) | A gated fee run's gradient overflowed through the network's own position input | Hedging and RL | fixed | 2026-12-14 |
@@ -1692,6 +1693,20 @@ deterministic evaluation action was updated to match
 (`AmericanHedging/Hedge.py`, `scripts/test_hedge.py`).
 
 ## Tooling and tests
+
+<a id="b-053"></a>
+
+### B-053 Every commit was blocked because the hooks ran a Python without ruff or pytest
+
+Status: fixed · Found: 2026-12-20 · Files: `.claude/settings.json`
+
+**Symptom:** committing the round 5 docs, the pre-commit hook blocked the commit with "C:\Python314\python.exe: No module named ruff" for both ruff checks and "No module named pytest" for the unit tests. The post-edit hook failed the same way on the next `.py` edit. The change was docs only and the checks passed with the project's `.venv`.
+
+**Root cause:** each hook in `.claude/settings.json` ran as a bare `python`, so it used the first Python on the PATH of the process running Claude Code. A system-wide Python 3.14 at `C:\Python314` sits first on the machine PATH, ahead of the user PATH where Anaconda had been found before. It has none of the project's packages.
+
+**Fix:** every hook command now runs `"$CLAUDE_PROJECT_DIR/.venv/Scripts/python.exe"`, the project's virtual environment, whatever the PATH holds. The hooks now need that `.venv` at the project root.
+
+**Regression test:** `tests/unit/test_hooks.py::test_every_hook_runs_the_project_venv_python_not_the_first_python_on_path`, which fails on the bare `python` commands.
 
 <a id="b-047"></a>
 
