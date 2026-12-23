@@ -12,7 +12,7 @@ import time
 from dataclasses import asdict
 from pathlib import Path
 
-from optionpricing.ml.hedging.hedge_model import ACTIVATIONS, RHO_MAX
+from optionpricing.ml.hedging.hedge_model import ACTIVATIONS
 from optionpricing.ml.hedging.hedge_training import HedgeTrainConfig, train_hedging_model
 from scripts.hedge_flags import add_settings_arguments, describe_score, describe_settings, resolve_settings
 
@@ -73,23 +73,11 @@ def add_arguments(parser):
         "--activation", default=defaults.activation, choices=sorted(ACTIVATIONS), help="Hidden-layer activation."
     )
     group.add_argument(
-        "--learn_target",
-        action="store_true",
-        help=f"Add a third output rho: a trade goes to the band's edge, then a fraction rho (up to {RHO_MAX}) of "
-        "the way on to delta. Off, it stops at the edge.",
-    )
-    group.add_argument(
-        "--init_rho",
-        default=defaults.init_rho,
-        type=float,
-        help=f"rho for every input at the start (--learn_target), in (0, {RHO_MAX}). Default: 0.006.",
-    )
-    group.add_argument(
         "--gate_width",
         default=defaults.gate_width,
         type=float,
         help="Width in shares of the straight-through gate on the trade decision, so a fee saved on a later date "
-        "reaches the network's gradient. Default: the hard decision, with the fee's gradient on the trade size.",
+        f"reaches the network's gradient. It never changes a position. Default: {defaults.gate_width}.",
     )
     add_settings_arguments(parser, inherit=False)
     group = parser.add_argument_group("optimization")
@@ -118,8 +106,6 @@ def train_config(args) -> HedgeTrainConfig:
         "width",
         "init_half_width",
         "activation",
-        "learn_target",
-        "init_rho",
         "gate_width",
         "epochs",
         "batch_size",

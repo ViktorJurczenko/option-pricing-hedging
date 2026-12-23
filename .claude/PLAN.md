@@ -94,10 +94,8 @@ The pipeline mirrors the tree surrogate's: generate a dataset, train, test. The 
 - [x] Round 4 experiments
 - [x] Round 5 experiments
 - [x] Remove the boundary input and the `ρ` cap setting
-- [ ] Round 6 experiments: the gate's width against the CVaR level
-  Under the fee, $\eta$ = 0.3 has a mean P&L <span>$</span>0.25 better than $\eta$ = 0.1 for a CVaR 95% <span>$</span>0.05 worse. Train both widths at $\alpha$ = 0.9 and 0.8, 4 seeds each, and score them at 95%. If $\eta$ = 0.1 at a lower $\alpha$ reaches $\eta$ = 0.3's mean with a better tail, the preference belongs in the objective. Otherwise $\eta$ = 0.3 is the better hedger. `notes/overnight_round6.ps1`, about 3.5 h.
-- [ ] Make the target always on, after round 6
-  Every run since round 3 trains `ρ`, and under proportional costs it learns about 0.01, which matches the plain clamp to within a cent. `--learn_target` and its config field go, and `ρ` starts at 0.5 under a fee and at 0.006 otherwise (exactly 0 would freeze the sigmoid's gradient). Checkpoints of rounds 1 and 2, with 2 outputs, still load as plain bands. Waits for round 6, whose script passes `--learn_target`.
+- [x] Round 6 experiments: the gate's width against the CVaR level
+- [x] Make the target and the gate always on, at $\eta$ = 0.3, and start $\rho$ from the costs
 - [ ] Decide how `test-hedge` picks the band target
   Tune the target with the width, or choose it from the costs, so the strongest band is always the one compared ([B-044](BUGS.md#b-044-fee-runs-scored-the-network-against-bands-that-trade-to-their-edge-only)). Discuss with the user before changing the code.
 - [ ] Experiments: SAC on the new P&L (optional)

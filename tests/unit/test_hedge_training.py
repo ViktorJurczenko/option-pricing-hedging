@@ -8,13 +8,23 @@ import pytest
 import torch
 
 import optionpricing.ml.hedging.hedge_training as training
+from optionpricing.hedging import baselines
 from optionpricing.hedging.baselines import band_hedge
 from optionpricing.hedging.pnl import HedgeOutcome, HedgeSettings
 from optionpricing.hedging.risk import RiskMeasure
+from optionpricing.hedging.trades import band_trade
 from optionpricing.ml.hedging.hedge_dataset import HedgeDataset, hedge_bank
 from optionpricing.ml.hedging.hedge_evaluation import BAND_WIDTHS, baseline_hedger
-from optionpricing.ml.hedging.hedge_model import FEATURES, BandNetwork, network_hedger
+from optionpricing.ml.hedging.hedge_model import (
+    FEATURES,
+    GATE_WIDTH,
+    RHO_MAX,
+    TARGET_LOGIT,
+    BandNetwork,
+    network_hedger,
+)
 from optionpricing.ml.hedging.hedge_training import (
+    FEE_INIT_RHO,
     GUARD_FACTOR,
     GUARD_WARMUP,
     MAX_HALF_WIDTH,
@@ -30,6 +40,8 @@ from tests.helpers import write_hedge_bank, write_put_surrogate
 QUICK = dict(depth=1, width=8, epochs=3, batch_size=4, lr=1e-2)
 # A heavy fixed fee: the untrained delta hedge pays a fee on every date, so the loss falls by dollars in a few steps.
 HEAVY_FEE = HedgeSettings(proportional=0.01, fixed=0.5, kappa=0.02)
+# The untrained network's rho without a fee, 0.006: it trades almost to the edge.
+EDGE_RHO = RHO_MAX * torch.sigmoid(torch.tensor(TARGET_LOGIT)).item()
 
 
 def config(proportional=0.01, objective="cvar", hedging=None, **overrides):
@@ -58,6 +70,21 @@ def valid_score(model, dataset, cfg):
 def band_score(half_width, dataset, cfg):
     """The risk of the constant band `band_hedge(half_width)` on `dataset`, booked as the test's baselines are."""
     outcome = hedge_bank(baseline_hedger(band_hedge(half_width)), dataset, cfg.hedging, cfg.batch_size)
+    return float(cfg.risk.loss(outcome.pnl))
+
+
+def start_band_score(half_width, dataset, cfg, rho=EDGE_RHO):
+    """The risk of the band the untrained network is: `half_width` on both sides, and a trade to the edge crossed,
+    then `rho` of the way on to delta. Built from `band_trade` directly, independently of the network. The default
+    `rho` is the start without a fee: under a fixed fee the network starts at `FEE_INIT_RHO`, so pass it."""
+
+    def policy(inputs, position):
+        delta = inputs[:, baselines.DELTA]
+        lower, upper = delta - half_width, delta + half_width
+        edge = torch.clamp(position, lower, upper)
+        return band_trade(position, lower, upper, edge + rho * (delta - edge)).position
+
+    outcome = hedge_bank(baseline_hedger(policy), dataset, cfg.hedging, cfg.batch_size)
     return float(cfg.risk.loss(outcome.pnl))
 
 
@@ -152,16 +179,18 @@ def test_the_tuned_start_is_the_best_constant_band_on_the_training_bank(banks):
     scores = {w: band_score(w, train_bank, cfg) for w in BAND_WIDTHS}
     assert result.init_half_width in scores and result.init_half_width > 0  # 1% cost: a band beats delta
     assert scores[result.init_half_width] == min(scores.values())  # tuned on the training bank, by the risk
-    # The untrained network is that band: the same half-width on both sides and a trade to the edge crossed.
-    # float32 network against the float64 baseline: ~1e-6 relative on these P&Ls.
-    assert result.history[0]["valid_score"] == pytest.approx(band_score(result.init_half_width, valid, cfg), rel=1e-5)
+    # The untrained network is that band: the same half-width on both sides, and a trade to the edge crossed with
+    # its target almost there (EDGE_RHO). float32 network against the float64 reference: ~1e-6 relative on these
+    # P&Ls.
+    start = start_band_score(result.init_half_width, valid, cfg)
+    assert result.history[0]["valid_score"] == pytest.approx(start, rel=1e-5)
 
 
 def test_a_given_half_width_is_the_start(banks):
     result = train(banks, lr=1e-9, epochs=1, init_half_width=0.0625)
     assert result.init_half_width == 0.0625
     valid = HedgeDataset(banks[1])
-    assert result.history[0]["valid_score"] == pytest.approx(band_score(0.0625, valid, config()), rel=1e-5)
+    assert result.history[0]["valid_score"] == pytest.approx(start_band_score(0.0625, valid, config()), rel=1e-5)
 
 
 # the CVaR threshold
@@ -339,26 +368,30 @@ def test_training_refuses_banks_that_share_their_paths(banks):
         train_hedging_model(banks[0], banks[0], config())
 
 
-def test_learn_target_builds_the_network_with_the_target_output(banks, tmp_path):
-    result = train(banks, checkpoint_path=tmp_path / "policy.pth", learn_target=True, epochs=1)
-    assert result.model.learn_target and result.model.net[-1].out_features == 3
-    loaded, extra = BandNetwork.load(tmp_path / "policy.pth")
-    assert loaded.learn_target and HedgeTrainConfig.from_dict(extra["config"]).learn_target
-
-
-def test_the_gate_width_builds_the_network_and_a_gated_fee_run_trains(banks):
-    result = train(banks, hedging=HEAVY_FEE, learn_target=True, init_rho=0.5, gate_width=0.02)
+def test_the_gate_width_builds_the_network_and_a_gated_fee_run_trains(banks, tmp_path):
+    result = train(banks, checkpoint_path=tmp_path / "policy.pth", hedging=HEAVY_FEE, gate_width=0.02)
     assert result.model.gate_width == 0.02
+    # the checkpoint's config records the width the run trained at, though the network does not keep it
+    assert HedgeTrainConfig.from_dict(BandNetwork.load(tmp_path / "policy.pth")[1]["config"]).gate_width == 0.02
     assert all(h["skipped_steps"] == 0 for h in result.history)
     assert all(math.isfinite(h["train_loss"]) for h in result.history[1:])
 
 
-def test_the_configs_starting_rho_builds_the_network(banks):
-    model = train(banks, learn_target=True, init_rho=0.5, epochs=1, lr=1e-9).model
-    # lr of 1e-9: the trained network keeps its starting rho, 0.5 for every input
+@pytest.mark.parametrize(
+    ("hedging", "expected"),
+    [
+        (HEAVY_FEE, FEE_INIT_RHO),  # under a fixed fee, halfway to delta
+        (HedgeSettings(fixed=0.05, kappa=0.003), FEE_INIT_RHO),  # a fee alone, with no proportional cost
+        (HedgeSettings(proportional=0.01), EDGE_RHO),  # proportional costs alone: at the edge
+        (HedgeSettings(), EDGE_RHO),  # no cost
+    ],
+)
+def test_the_starting_rho_follows_the_costs(banks, hedging, expected):
+    model = train(banks, hedging=hedging, epochs=1, lr=1e-9).model
+    # lr of 1e-9: the trained network keeps its starting rho for every input (float32 logit, ~1e-7 relative)
     x = torch.zeros(3, len(FEATURES), dtype=torch.float64)
     rho = model.target_fraction(x, torch.zeros(3, dtype=torch.float64))
-    torch.testing.assert_close(rho, torch.full((3,), 0.5, dtype=torch.float64), rtol=1e-5, atol=0)
+    torch.testing.assert_close(rho, torch.full((3,), expected, dtype=torch.float64), rtol=1e-5, atol=0)
 
 
 # HedgeTrainConfig.from_dict
@@ -372,11 +405,19 @@ def test_from_dict_rebuilds_a_config_with_its_nested_settings():
 
 
 def test_a_config_saved_before_the_new_fields_existed_loads_with_their_defaults():
-    # Older checkpoints store a config without learn_target, the target's start, or the gate.
+    # Older checkpoints store a config without the gate.
     values = asdict(HedgeTrainConfig(lr=3e-3))
-    for name in ("learn_target", "init_rho", "gate_width"):
-        del values[name]
+    del values["gate_width"]
     assert HedgeTrainConfig.from_dict(values) == HedgeTrainConfig(lr=3e-3)
+
+
+@pytest.mark.parametrize("learn_target", [False, True])
+def test_a_config_with_the_removed_options_loads_with_the_default_gate(learn_target):
+    # Rounds 3 to 6 store learn_target, rounds 4 to 6 init_rho, and the ungated runs of round 5 a gate_width of
+    # None: the three options are gone, and test-hedge still reads their configs (it uses only their costs and risk)
+    values = asdict(HedgeTrainConfig(lr=3e-3))
+    values |= {"learn_target": learn_target, "init_rho": 0.5, "gate_width": None}
+    assert HedgeTrainConfig.from_dict(values) == HedgeTrainConfig(lr=3e-3, gate_width=GATE_WIDTH)
 
 
 def test_a_round_3_config_loads_without_its_removed_settings():
@@ -418,10 +459,9 @@ def test_a_round_5_config_loads_without_the_cap_and_the_boundary_input():
         ({"init_half_width": True}, "init_half_width must be 'tuned' or in"),
         # past MAX_HALF_WIDTH, expm1 overflows when the width is mapped to the network's logit
         ({"init_half_width": MAX_HALF_WIDTH * 1.01}, "init_half_width must be 'tuned' or in"),
-        ({"gate_width": 0.0}, "gate_width must be None or positive"),
-        ({"gate_width": math.nan}, "gate_width must be None or positive"),
-        ({"init_rho": 0.9}, "init_rho must be None or in"),  # the cap is out of reach of a sigmoid
-        ({"init_rho": 0.0}, "init_rho must be None or in"),
+        ({"gate_width": 0.0}, "gate_width must be positive"),
+        ({"gate_width": math.nan}, "gate_width must be positive"),
+        ({"gate_width": None}, "gate_width must be positive"),  # the hard decision is no longer an option
     ],
 )
 def test_config_rejects_invalid_settings(overrides, match):

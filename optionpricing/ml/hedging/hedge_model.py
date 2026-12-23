@@ -10,19 +10,18 @@ The output layer starts with zero weights and a very negative bias, so the untra
 width everywhere and the policy starts as the delta hedge (`docs/results/hedging-training.md`, "The band
 network").
 
-With `learn_target`, a third output `c_k` sets where a position that leaves the band is moved to: its edge,
-then a fraction `ρ_k = RHO_MAX sigmoid(c_k)` of the way on to delta,
+A third output `c_k` sets where a position that leaves the band is moved to: its edge, then a fraction
+`ρ_k = RHO_MAX sigmoid(c_k)` of the way on to delta,
 
     δ_k = e_k + ρ_k (Δ_k - e_k),   e_k = clamp(δ_{k-1}, Δ_k + l_k, Δ_k + u_k)
 
 `ρ` = 0 is the plain band, which trades to the edge (the better target under proportional costs), and `ρ`
-near 1 trades to delta (the better one under a fixed fee, BUGS.md B-044). Without a gate the trade decision
-has no gradient, so the edges learn only through the point the position is moved to, and that point moves by
-`1 - ρ` times the edge's move. The cap `RHO_MAX` = 0.9 keeps that factor at 0.1 or more.
+near 1 trades to delta (the better one under a fixed fee, BUGS.md B-044).
 
-With a `gate_width`, the decision to trade is straight-through (`trades.band_trade`) and the network returns a
-`Trade`, so a fee saved on a later date reaches `ρ` and the edges (BUGS.md B-046). The edges then also learn
-through how often the band is crossed.
+The decision to trade is straight-through (`trades.band_trade`, of width `gate_width`) and the network returns a
+`Trade`, so a fee saved on a later date reaches `ρ` and the edges (BUGS.md B-046). The edges then learn both
+through the point the position is moved to and through how often the band is crossed. The gate changes
+gradients only: every position, P&L and score is that of the hard decision.
 
 Every trade goes through `band_trade`, the rule the band baselines use too.
 
@@ -63,13 +62,16 @@ FEATURES = ("log_moneyness", "time_left", "sigma", "rate", "delta", "gamma")
 DELTA = FEATURES.index("delta")
 # Tag of the files `BandNetwork.save` writes, so `load` refuses anything else.
 FORMAT = "hedge_policy"
-# The largest fraction of the way from the band's edge to delta a trade can go (`learn_target`). Without a gate
-# the edges' gradient is scaled by 1 - ρ, so this keeps at least a tenth of it, while the target stays within 10%
-# of the half-width from delta. Every network so far was trained at this cap, so it is no longer a setting.
+# The largest fraction of the way from the band's edge to delta a trade can go. It was set for the hard decision,
+# under which the edges learn only through the target, by 1 - ρ times their move: the cap kept at least a tenth
+# of that gradient. Every network so far was trained at this cap, so it is no longer a setting.
 RHO_MAX = 0.9
 # Initial bias of the target logit: ρ = 0.9 sigmoid(-5) = 0.006, so the untrained network trades to the edge
 # like the plain band.
 TARGET_LOGIT = -5.0
+# The gate's width `η`, in shares. Under the fee, 0.3 trained at CVaR 95% has the best mean P&L of the widths and
+# CVaR levels tried, for a CVaR 95% within 6 cents of the best (docs/results/hedging-training.md, "Round 6").
+GATE_WIDTH = 0.3
 
 
 def hedge_inputs(batch: dict[str, torch.Tensor], strike: float) -> torch.Tensor:
@@ -148,7 +150,7 @@ class BandNetwork(nn.Module):
     """No-transaction band network: features and position held in, new position out (a `pnl.Policy`).
 
     `depth` hidden layers of `width` units, each followed by `activation`, then a linear layer to the band's two
-    logits, and the target logit with `learn_target`. The input is the standardized features plus the position
+    logits and the target logit. The input is the standardized features plus the position
     held, which matters under costs: the best trade depends on where the hedge already is.
 
     Args:
@@ -162,14 +164,12 @@ class BandNetwork(nn.Module):
             `softplus(init_logit)` shares, 0.0067 at the default -5: the delta hedge to within a few thousandths
             of a share. More negative is closer to delta, but Adam moves the bias by about one learning rate per
             step, so the band would take longer to open.
-        learn_target: add the third output `ρ`, so a trade can go past the edge toward delta. Off, the network
-            trades to the edge, as networks saved before the option did.
         init_rho: `ρ` for every input at the start, in (0, `RHO_MAX`). None starts its logit at
-            `TARGET_LOGIT`, `ρ` = 0.006, as networks saved before the option did.
+            `TARGET_LOGIT`, `ρ` = 0.006, which trades almost to the edge.
         gate_width: `η` of `band_trade`, the width in shares of the trade decision's straight-through slope,
-            positive and finite. None keeps the hard decision, and `forward` returns a bare position. It only
-            changes gradients, never a position, and can be changed between steps (`gate_width` attribute).
-            It is a training setting, so `save` does not keep it: a loaded network has no gate.
+            positive and finite. It only changes gradients, never a position, and can be changed between steps
+            (`gate_width` attribute). It is a training setting, so `save` does not keep it: a loaded network has
+            `GATE_WIDTH`.
 
     Raises:
         ValueError: if `mean` and `std` are not both of shape `(len(FEATURES),)`, a std is not positive,
@@ -185,9 +185,8 @@ class BandNetwork(nn.Module):
         width: int = 32,
         init_logit: float = -5.0,
         activation: str = "silu",
-        learn_target: bool = False,
         init_rho: float | None = None,
-        gate_width: float | None = None,
+        gate_width: float = GATE_WIDTH,
     ):
         super().__init__()
         mean = torch.as_tensor(mean, dtype=torch.float32)
@@ -212,9 +211,7 @@ class BandNetwork(nn.Module):
             "width": width,
             "init_logit": init_logit,
             "activation": activation,
-            "learn_target": learn_target,
             "init_rho": init_rho,
-            "gate_width": None,
         }
         self.gate_width = gate_width  # validated by the setter
         self.register_buffer("mean", mean)
@@ -224,35 +221,28 @@ class BandNetwork(nn.Module):
         for _ in range(depth):
             layers += [nn.Linear(n_in, width), ACTIVATIONS[activation]()]
             n_in = width
-        out = nn.Linear(n_in, 3 if learn_target else 2)
+        out = nn.Linear(n_in, 3)
         with torch.no_grad():
-            out.weight.zero_()  # the same band (and target) for every input at the start
+            out.weight.zero_()  # the same band and target for every input at the start
             out.bias[:2].fill_(init_logit)
-            if learn_target:
-                fraction = None if init_rho is None else init_rho / RHO_MAX
-                out.bias[2] = TARGET_LOGIT if fraction is None else math.log(fraction / (1 - fraction))
+            fraction = None if init_rho is None else init_rho / RHO_MAX
+            out.bias[2] = TARGET_LOGIT if fraction is None else math.log(fraction / (1 - fraction))
         self.net = nn.Sequential(*layers, out)
 
     @property
-    def learn_target(self) -> bool:
-        """Whether the network has the target output `ρ`."""
-        return self.hparams["learn_target"]
-
-    @property
-    def gate_width(self) -> float | None:
-        """`η` of the trade decision's straight-through gate, None for the hard decision."""
-        return self.hparams["gate_width"]
+    def gate_width(self) -> float:
+        """`η` of the trade decision's straight-through gate, in shares."""
+        return self._gate_width
 
     @gate_width.setter
-    def gate_width(self, value: float | None) -> None:
-        if value is not None and not (value > 0 and math.isfinite(value)):
-            raise ValueError(f"gate_width must be None or positive and finite, got {value}")
-        self.hparams["gate_width"] = value
+    def gate_width(self, value: float) -> None:
+        # None, the hard decision, is refused: the network always trains through the gate
+        if value is None or not (value > 0 and math.isfinite(value)):
+            raise ValueError(f"gate_width must be positive and finite, got {value}")
+        self._gate_width = value
 
-    def _outputs(
-        self, inputs: torch.Tensor, position: torch.Tensor
-    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]:
-        """`(lower, upper, ρ)` for one hedge date, `ρ` None without `learn_target`. See `band`."""
+    def _outputs(self, inputs: torch.Tensor, position: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """`(lower, upper, ρ)` for one hedge date. See `band`."""
         if inputs.ndim != 2 or inputs.shape[1] != len(FEATURES) or position.shape != inputs.shape[:1]:
             raise ValueError(
                 f"inputs must have shape (nb_scenarios, {len(FEATURES)}) and position (nb_scenarios,), got "
@@ -264,7 +254,7 @@ class BandNetwork(nn.Module):
         x = torch.cat([(inputs.to(dtype) - self.mean) / self.std, held], dim=1)
         logits = self.net(x).to(inputs.dtype)
         delta = inputs[:, DELTA]
-        rho = RHO_MAX * torch.sigmoid(logits[:, 2]) if self.learn_target else None
+        rho = RHO_MAX * torch.sigmoid(logits[:, 2])
         return delta - F.softplus(logits[:, 0]), delta + F.softplus(logits[:, 1]), rho
 
     def band(self, inputs: torch.Tensor, position: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
@@ -279,36 +269,32 @@ class BandNetwork(nn.Module):
 
     def target_fraction(self, inputs: torch.Tensor, position: torch.Tensor) -> torch.Tensor:
         """`ρ`, the fraction of the way from the edge to delta a trade goes, in `[0, RHO_MAX)`. Shape
-        `(nb_scenarios,)`, all zeros without `learn_target`. Arguments as `band`."""
-        lower, _, rho = self._outputs(inputs, position)
-        return torch.zeros_like(lower) if rho is None else rho
+        `(nb_scenarios,)`. Arguments as `band`."""
+        return self._outputs(inputs, position)[2]
 
-    def forward(self, inputs: torch.Tensor, position: torch.Tensor) -> torch.Tensor | Trade:
+    def forward(self, inputs: torch.Tensor, position: torch.Tensor) -> Trade:
         """Hold `position` if it is inside the band, else trade to the edge it crossed, then a fraction `ρ` on to
-        delta (`ρ` = 0 without `learn_target`), through `band_trade`.
+        delta, through `band_trade`.
 
         Returns:
-            The new position, shape `(nb_scenarios,)`, or with a `gate_width` the whole `Trade`, so `hedge_pnl`
-            charges the cost through the gate.
+            The `Trade`, so `hedge_pnl` charges the cost through the gate. Its `position` is the new position, shape
+            `(nb_scenarios,)`.
         """
         lower, upper, rho = self._outputs(inputs, position)
-        target = None
-        if rho is not None:
-            edge = torch.clamp(position, lower, upper)
-            target = edge + rho * (inputs[:, DELTA] - edge)
-        trade = band_trade(position, lower, upper, target, self.gate_width)
-        return trade if self.gate_width is not None else trade.position
+        edge = torch.clamp(position, lower, upper)
+        target = edge + rho * (inputs[:, DELTA] - edge)
+        return band_trade(position, lower, upper, target, self.gate_width)
 
     def save(self, path: str | os.PathLike, **extra) -> None:
         """Save the network with everything `load` needs to rebuild it, plus `extra` (e.g. the training config).
 
-        The gate width is not saved: it shapes training gradients only, and its last value is the decayed one, not
-        a property of the network. The training config in `extra` records the schedule.
+        The gate width is not saved: it shapes training gradients only and is not a property of the network. The
+        training config in `extra` records it.
         """
         torch.save(
             {
                 "format": FORMAT,
-                "hparams": {**self.hparams, "gate_width": None},
+                "hparams": self.hparams,
                 "n_features": len(FEATURES),
                 "state_dict": self.state_dict(),
                 "extra": extra,
@@ -320,8 +306,10 @@ class BandNetwork(nn.Module):
     def load(cls, path: str | os.PathLike) -> tuple["BandNetwork", dict]:
         """Rebuild a network saved by `save`. Returns `(network, extra)`.
 
-        A network saved while the cap on `ρ` was a setting stored it. At the cap every network used, `RHO_MAX`,
-        it is dropped and the network loads unchanged.
+        Older files load and score unchanged. A network saved while the cap on `ρ` was a setting stored it: at the
+        cap every network used, `RHO_MAX`, it is dropped. A network saved while the target was optional may have
+        two outputs (rounds 1 and 2): it gets a third whose `ρ` is exactly 0, so it still trades to its edge. The
+        `learn_target` and `gate_width` it stored are dropped.
 
         Raises:
             ValueError: if the file was not written by `BandNetwork.save`, or the network reads the boundary
@@ -337,6 +325,8 @@ class BandNetwork(nn.Module):
                 "input since removed. Train it again, or score it with the code of its time (git history)."
             )
         hparams = dict(checkpoint["hparams"])
+        for name in ("learn_target", "gate_width"):  # options since removed
+            hparams.pop(name, None)
         rho_max = hparams.pop("rho_max", RHO_MAX)
         if rho_max != RHO_MAX:
             raise ValueError(
@@ -344,7 +334,14 @@ class BandNetwork(nn.Module):
                 "setting. Score it with the code of its time (git history)."
             )
         model = cls(torch.zeros(n), torch.ones(n), **hparams)
-        model.load_state_dict(checkpoint["state_dict"])
+        state = dict(checkpoint["state_dict"])
+        out = f"net.{len(model.net) - 1}"
+        if state[f"{out}.weight"].shape[0] == 2:
+            # a target logit of -inf: ρ = RHO_MAX sigmoid(-inf) = 0 exactly, so the target is the edge itself
+            weight, bias = state[f"{out}.weight"], state[f"{out}.bias"]
+            state[f"{out}.weight"] = torch.cat([weight, torch.zeros_like(weight[:1])])
+            state[f"{out}.bias"] = torch.cat([bias, torch.full_like(bias[:1], -math.inf)])
+        model.load_state_dict(state)
         return model, checkpoint["extra"]
 
 

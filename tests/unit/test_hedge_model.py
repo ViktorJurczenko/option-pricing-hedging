@@ -6,7 +6,7 @@ import pytest
 import torch
 import torch.nn.functional as F
 
-from optionpricing.hedging.trades import Trade
+from optionpricing.hedging.trades import Trade, band_trade
 from optionpricing.ml.hedging import hedge_model as hm
 
 STRIKE = 100.0
@@ -119,16 +119,20 @@ def test_untrained_network_is_the_delta_hedge_to_within_its_initial_half_width(a
     model = make_network(init_logit=-5.0, activation=activation)
     half_width = F.softplus(torch.tensor(-5.0, dtype=torch.float64))
     position = torch.tensor([-2.0, -0.4, 0.0, 1.0, -0.41], dtype=torch.float64)
-    out = model(one_date(delta=-0.4), position)
-    # Far from delta, the position is clamped to the band's edge on its side; inside, it is held.
-    expected = torch.tensor([-0.4 - half_width, -0.4, -0.4 + half_width, -0.4 + half_width, -0.4 - half_width])
+    out = model(one_date(delta=-0.4), position).position
+    # Far from delta, the position goes to the band's edge on its side, then rho = 0.006 of the way on to delta;
+    # inside, it is held.
+    rho = hm.RHO_MAX * torch.sigmoid(torch.tensor(hm.TARGET_LOGIT, dtype=torch.float64))
+    edge = torch.tensor([-0.4 - half_width, -0.4, -0.4 + half_width, -0.4 + half_width, -0.4 - half_width])
+    expected = torch.where(position == -0.4, position, edge + rho * (-0.4 - edge))
     torch.testing.assert_close(out, expected.to(torch.float64))
+    assert torch.all((out + 0.4).abs() <= half_width)  # the delta hedge to within the half-width
 
 
 def test_a_position_inside_the_band_is_held_exactly_so_no_cost_is_paid():
     model = make_network(init_logit=5.0)  # half-width softplus(5) ~ 5 shares: every position below is inside
     position = torch.tensor([-1.3, -0.4, 0.0, 0.7, -0.123456789], dtype=torch.float64)
-    out = model(one_date(), position)
+    out = model(one_date(), position).position
     assert torch.equal(out, position)  # bit for bit, or hedge_pnl would charge a fixed fee on a tiny trade
 
 
@@ -148,7 +152,7 @@ def test_a_clamped_position_carries_a_gradient_to_the_network():
     # Training learns only through the edges: a held position does not depend on the weights.
     model = make_network()
     position = torch.full((5,), 0.5, dtype=torch.float64)  # above every band: clamped to the upper edge
-    model(one_date(), position).sum().backward()
+    model(one_date(), position).position.sum().backward()
     assert model.net[-1].bias.grad[1] != 0  # the upper logit
     assert model.net[-1].bias.grad[0] == 0  # the lower edge played no part
 
@@ -184,7 +188,8 @@ def test_save_and_load_give_the_same_policy_and_extras(tmp_path):
     loaded, extra = hm.BandNetwork.load(tmp_path / "p.pth")
     x = torch.rand(4, 6, dtype=torch.float64, generator=torch.Generator().manual_seed(3))
     position = torch.zeros(4, dtype=torch.float64)
-    torch.testing.assert_close(loaded(x, position), model(x, position), rtol=0, atol=0)
+    for got, want in zip(loaded(x, position), model(x, position), strict=True):  # position, planned, indicator
+        torch.testing.assert_close(got, want, rtol=0, atol=0)
     assert loaded.hparams == model.hparams
     torch.testing.assert_close(loaded.mean, model.mean, rtol=0, atol=0)  # the stats are saved, not refit
     assert isinstance(loaded.net[1], torch.nn.Tanh)  # the activation is rebuilt, not just recorded
@@ -213,6 +218,8 @@ def test_load_refuses_a_file_that_is_not_a_hedge_policy(tmp_path):
         (torch.zeros(6), torch.ones(6), {"init_rho": 0.0}, "init_rho"),
         (torch.zeros(6), torch.ones(6), {"gate_width": 0.0}, "gate_width"),
         (torch.zeros(6), torch.ones(6), {"gate_width": math.nan}, "gate_width"),
+        # the hard decision is no longer an option for the network
+        (torch.zeros(6), torch.ones(6), {"gate_width": None}, "gate_width must be positive"),
     ],
 )
 def test_band_network_rejects_invalid_arguments(mean, std, kwargs, match):
@@ -226,7 +233,7 @@ def test_band_rejects_inputs_with_the_wrong_number_of_features():
         model(torch.cat([x, x[:, :1]], dim=1), torch.zeros(5, dtype=torch.float64))  # a 7th row
 
 
-# BandNetwork with learn_target
+# BandNetwork's target
 
 
 def logit_of_half_width(h):
@@ -235,9 +242,9 @@ def logit_of_half_width(h):
 
 
 def target_network(lower_half=0.05, upper_half=0.07, c=0.0):
-    """A `learn_target` network whose outputs are set by its output bias alone (zero weights), the same for
-    every input: half-widths `lower_half` and `upper_half`, and target logit `c`."""
-    model = make_network(learn_target=True)
+    """A network whose outputs are set by its output bias alone (zero weights), the same for every input:
+    half-widths `lower_half` and `upper_half`, and target logit `c`."""
+    model = make_network()
     with torch.no_grad():
         model.net[-1].bias.copy_(torch.tensor([logit_of_half_width(lower_half), logit_of_half_width(upper_half), c]))
     return model
@@ -247,7 +254,7 @@ def test_a_position_that_leaves_the_band_goes_a_fraction_rho_of_the_way_from_the
     # Delta -0.40, band [-0.45, -0.33], c = 0 so rho = 0.9 * 0.5 = 0.45.
     model = target_network(c=0.0)
     position = torch.tensor([-0.52, -0.25, -0.41], dtype=torch.float64)
-    out = model(one_date(n=3, delta=-0.4), position)
+    out = model(one_date(n=3, delta=-0.4), position).position
     below = -0.45 + 0.45 * (-0.40 + 0.45)  # from the lower edge, 45% of its 0.05 to delta
     above = -0.33 + 0.45 * (-0.40 + 0.33)  # from the upper edge, 45% of its 0.07 to delta
     # float32 network: the half-widths come back to ~1e-7
@@ -264,8 +271,8 @@ def test_rho_stays_in_zero_to_the_cap_whatever_the_target_logit():
 
 
 def test_the_crossed_edge_still_moves_the_target_by_one_minus_rho_at_the_cap():
-    # The edges learn only through the target, which moves by (1 - rho) times the edge's move. At the cap that is
-    # 0.1, not 0: checked by a central finite difference on the lower logit, against the closed form
+    # The target moves by (1 - rho) times the edge's move, the edges' only gradient under the hard decision. At the
+    # cap that is 0.1, not 0: checked by a central finite difference on the lower logit, against the closed form
     # d target / d logit = -(1 - rho) * sigmoid(logit) (softplus' = sigmoid).
     model = target_network(c=50.0)  # rho = RHO_MAX
     x, position = one_date(n=1, delta=-0.4), torch.tensor([-0.9], dtype=torch.float64)  # below the band
@@ -274,7 +281,7 @@ def test_the_crossed_edge_still_moves_the_target_by_one_minus_rho_at_the_cap():
     def out_at(shift):
         with torch.no_grad():
             bias[0] += shift
-            value = model(x, position).item()
+            value = model(x, position).position.item()
             bias[0] -= shift
         return value
 
@@ -285,31 +292,23 @@ def test_the_crossed_edge_still_moves_the_target_by_one_minus_rho_at_the_cap():
     assert finite_difference == pytest.approx(expected, rel=1e-2)
 
 
-def test_only_a_trade_carries_a_gradient_to_the_target_logit():
+def test_a_trade_below_the_band_pulls_the_target_logit_toward_delta():
     model = target_network()
-    x = one_date(n=2, delta=-0.4)
-    model(x, torch.tensor([-0.41, -0.38], dtype=torch.float64)).sum().backward()  # both inside: held
-    assert model.net[-1].bias.grad[2] == 0
-    model.zero_grad()
-    model(x, torch.tensor([-0.9, -0.38], dtype=torch.float64)).sum().backward()  # the first one trades
-    assert model.net[-1].bias.grad[2] > 0  # a larger rho moves it up toward delta
+    x = one_date(n=1, delta=-0.4)
+    model(x, torch.tensor([-0.9], dtype=torch.float64)).position.sum().backward()  # trades up to the lower edge
+    assert model.net[-1].bias.grad[2] > 0  # a larger rho moves it further up, toward delta
 
 
-def test_untrained_target_network_trades_almost_to_the_edge():
+def test_untrained_network_trades_almost_to_the_edge():
     # The target logit starts at TARGET_LOGIT, so rho = 0.9 sigmoid(-5) = 0.006: the plain band to ~0.6% of its
     # half-width, and so the delta hedge to within it.
-    plain, target = make_network(), make_network(learn_target=True)
-    x, position = one_date(delta=-0.4), torch.tensor([-2.0, -0.4, 0.0, 1.0, -0.41], dtype=torch.float64)
-    rho = target.target_fraction(x, position)
-    torch.testing.assert_close(rho, torch.full((5,), hm.RHO_MAX * torch.sigmoid(torch.tensor(-5.0)).item()).double())
-    edge = plain(x, position)
-    torch.testing.assert_close(target(x, position), edge + rho * (-0.4 - edge))
-
-
-def test_a_plain_network_has_two_outputs_and_a_zero_rho():
     model = make_network()
-    assert model.net[-1].out_features == 2 and not model.learn_target
-    assert torch.equal(model.target_fraction(one_date(), torch.zeros(5)), torch.zeros(5, dtype=torch.float64))
+    x, position = one_date(delta=-0.4), torch.tensor([-2.0, -0.4, 0.0, 1.0, -0.41], dtype=torch.float64)
+    rho = model.target_fraction(x, position)
+    torch.testing.assert_close(rho, torch.full((5,), hm.RHO_MAX * torch.sigmoid(torch.tensor(-5.0)).item()).double())
+    edge = torch.clamp(position, *model.band(x, position))
+    moved = position != edge
+    torch.testing.assert_close(model(x, position).position[moved], (edge + rho * (-0.4 - edge))[moved])
 
 
 def test_save_and_load_keep_the_target_output(tmp_path):
@@ -317,34 +316,48 @@ def test_save_and_load_keep_the_target_output(tmp_path):
     model.save(tmp_path / "p.pth")
     loaded, _ = hm.BandNetwork.load(tmp_path / "p.pth")
     x, position = one_date(n=3), torch.tensor([-0.9, 0.0, -0.4], dtype=torch.float64)
-    assert loaded.learn_target
-    torch.testing.assert_close(loaded(x, position), model(x, position), rtol=0, atol=0)
+    torch.testing.assert_close(loaded.target_fraction(x, position), model.target_fraction(x, position))
+    torch.testing.assert_close(loaded(x, position).position, model(x, position).position, rtol=0, atol=0)
 
 
-def test_a_network_saved_before_learn_target_existed_loads_as_a_plain_band(tmp_path):
-    # Older checkpoints have no learn_target in their hparams: they must load with the two-output layer they hold.
-    model = make_network()
-    model.save(tmp_path / "old.pth")
-    checkpoint = torch.load(tmp_path / "old.pth", weights_only=True)
-    del checkpoint["hparams"]["learn_target"]
-    torch.save(checkpoint, tmp_path / "old.pth")
-    loaded, _ = hm.BandNetwork.load(tmp_path / "old.pth")
-    assert not loaded.learn_target
-    x, position = one_date(), torch.tensor([-2.0, -0.4, 0.0, 1.0, -0.41], dtype=torch.float64)
-    torch.testing.assert_close(loaded(x, position), model(x, position), rtol=0, atol=0)
+def two_output_checkpoint(model, path):
+    """Save `model` as rounds 1 and 2 did, before the target was always on: two outputs (its band logits),
+    `learn_target` False in the hparams, no `init_rho`. Returns the path."""
+    model.save(path)
+    checkpoint = torch.load(path, weights_only=True)
+    out = f"net.{len(model.net) - 1}"
+    for key in (f"{out}.weight", f"{out}.bias"):
+        checkpoint["state_dict"][key] = checkpoint["state_dict"][key][:2]
+    del checkpoint["hparams"]["init_rho"]
+    checkpoint["hparams"]["learn_target"] = False
+    torch.save(checkpoint, path)
+    return path
 
 
-def test_a_network_saved_before_the_gate_existed_loads_with_no_gate(tmp_path):
+def test_a_network_saved_with_two_outputs_loads_as_a_plain_band_that_trades_to_its_edge(tmp_path):
+    # Rounds 1 and 2 saved networks with no target output. Loaded with an untrained target, rho = 0.006, they
+    # would trade 0.6% of the way past the edge, not as they were trained and scored: rho must be exactly 0.
+    torch.manual_seed(0)
+    model = make_network(depth=2, width=8)
+    for p in model.parameters():  # random weights, so every scenario has its own band
+        torch.nn.init.normal_(p, std=0.5)
+    loaded, _ = hm.BandNetwork.load(two_output_checkpoint(model, tmp_path / "old.pth"))
+    x = one_date(n=6, seed=4)
+    position = torch.tensor([-2.0, -0.4, 0.0, 1.0, -0.41, 3.0], dtype=torch.float64)
+    lower, upper = model.band(x, position)
+    torch.testing.assert_close(loaded.band(x, position), (lower, upper), rtol=0, atol=0)  # the same band
+    assert torch.equal(loaded.target_fraction(x, position), torch.zeros(6, dtype=torch.float64))
+    # the hard rule's trade to the nearest edge, bit for bit
+    assert torch.equal(loaded(x, position).position, band_trade(position, lower, upper).position)
+
+
+def test_a_network_that_stored_the_removed_options_loads_with_the_default_gate(tmp_path):
+    # rounds 3 to 6 stored learn_target True and gate_width None in their hparams
     model = target_network(c=1.3)
-    model.save(tmp_path / "old.pth")
-    checkpoint = torch.load(tmp_path / "old.pth", weights_only=True)
-    for key in ("init_rho", "gate_width"):
-        del checkpoint["hparams"][key]
-    torch.save(checkpoint, tmp_path / "old.pth")
-    loaded, _ = hm.BandNetwork.load(tmp_path / "old.pth")
-    assert loaded.gate_width is None
+    loaded, _ = hm.BandNetwork.load(resaved(model, tmp_path, learn_target=True, gate_width=None))
+    assert loaded.gate_width == hm.GATE_WIDTH
     x, position = one_date(n=3), torch.tensor([-0.9, 0.0, -0.4], dtype=torch.float64)
-    torch.testing.assert_close(loaded(x, position), model(x, position), rtol=0, atol=0)
+    torch.testing.assert_close(loaded(x, position).position, model(x, position).position, rtol=0, atol=0)
 
 
 def resaved(model, tmp_path, n_features=None, **hparams):
@@ -365,7 +378,7 @@ def test_a_network_saved_with_the_cap_as_a_setting_loads_unchanged_at_that_cap(t
     model = target_network(c=1.3)
     loaded, _ = hm.BandNetwork.load(resaved(model, tmp_path, rho_max=hm.RHO_MAX))
     x, position = one_date(n=3), torch.tensor([-0.9, 0.0, -0.4], dtype=torch.float64)
-    torch.testing.assert_close(loaded(x, position), model(x, position), rtol=0, atol=0)
+    torch.testing.assert_close(loaded(x, position).position, model(x, position).position, rtol=0, atol=0)
 
 
 def test_a_network_trained_at_another_cap_is_refused(tmp_path):
@@ -385,7 +398,7 @@ def test_a_network_that_reads_the_boundary_distance_is_refused(tmp_path):
 
 @pytest.mark.parametrize("init_rho", [0.5, 0.85, 0.006])
 def test_init_rho_is_the_untrained_rho_for_every_input(init_rho):
-    model = make_network(learn_target=True, init_rho=init_rho)
+    model = make_network(init_rho=init_rho)
     x, position = one_date(n=4), torch.tensor([-2.0, -0.4, 0.0, 1.0], dtype=torch.float64)
     # float32 network: its logit is exact to ~1e-7
     torch.testing.assert_close(
@@ -393,18 +406,23 @@ def test_init_rho_is_the_untrained_rho_for_every_input(init_rho):
     )
 
 
-def test_the_gate_returns_a_trade_with_the_same_positions():
-    plain, gated = target_network(c=0.3), target_network(c=0.3)
-    gated.gate_width = 0.01
+def test_the_gate_width_never_changes_a_position_or_a_trade():
+    # The gate shapes gradients only: every width books the hard rule's positions, bit for bit.
+    model = target_network(c=0.3)
     x, position = one_date(n=4), torch.tensor([-0.9, 0.0, -0.4, -0.449], dtype=torch.float64)
-    trade = gated(x, position)
-    assert isinstance(trade, Trade)
-    assert torch.equal(trade.position, plain(x, position))
-    assert trade.indicator.tolist() == [1.0, 1.0, 0.0, 0.0]
+    lower, upper = model.band(x, position)
+    edge = torch.clamp(position, lower, upper)
+    hard = band_trade(position, lower, upper, edge + model.target_fraction(x, position) * (x[:, hm.DELTA] - edge))
+    for width in (0.01, hm.GATE_WIDTH, 10.0):
+        model.gate_width = width
+        trade = model(x, position)
+        assert isinstance(trade, Trade)
+        assert torch.equal(trade.position, hard.position) and torch.equal(trade.indicator, hard.indicator)
+    assert hard.indicator.tolist() == [1.0, 1.0, 0.0, 0.0]
 
 
 def test_with_the_gate_a_held_position_near_an_edge_sends_gradient_to_the_band():
-    # Without the gate a held position has no gradient at all (test above). With it, the edges learn from the
+    # Under the hard decision a held position has no gradient at all. Through the gate the edges learn from the
     # chance of a trade: a wider lower band means fewer trades.
     model = target_network()
     model.gate_width = 0.01
@@ -421,7 +439,7 @@ def test_a_held_position_passes_its_gradient_on_unchanged_even_when_the_band_rea
     # reached norms of 1e33, then inf. The position is now read without a gradient: after 300 held dates the
     # first position's gradient is exactly 1, however strongly the band reacts to the position.
     torch.manual_seed(0)
-    model = make_network(learn_target=True, init_rho=0.5, gate_width=0.1, init_logit=math.log(math.expm1(0.1)))
+    model = make_network(init_rho=0.5, gate_width=0.1, init_logit=math.log(math.expm1(0.1)))
     with torch.no_grad():
         model.net[0].weight[:, -1] = 5.0  # every hidden unit reads the position strongly
         model.net[-1].weight.normal_(0, 0.2, generator=torch.Generator().manual_seed(1))
@@ -441,7 +459,7 @@ def test_a_trade_cuts_the_gradient_on_the_held_position_but_still_trains_the_ban
     # the position held, so the slope is exactly 0. The training gradient is then a truncated one (it ignores how
     # the edges react to the position), but the band and the target still get a finite, nonzero gradient.
     torch.manual_seed(0)
-    model = make_network(learn_target=True, init_rho=0.5, gate_width=0.1, init_logit=math.log(math.expm1(0.1)))
+    model = make_network(init_rho=0.5, gate_width=0.1, init_logit=math.log(math.expm1(0.1)))
     x = one_date(n=1, delta=-0.4)
     start = torch.tensor([0.3], dtype=torch.float64, requires_grad=True)  # far above the band around -0.4
     trade = model(x, start)
@@ -452,17 +470,23 @@ def test_a_trade_cuts_the_gradient_on_the_held_position_but_still_trains_the_ban
     assert torch.isfinite(grads).all() and grads.abs().sum() > 0
 
 
-def test_the_gate_width_setter_validates_and_the_width_is_not_saved(tmp_path):
-    # the width is a training setting: a loaded network books positions as a bare policy, with no gate
+@pytest.mark.parametrize("width", [-1.0, 0.0, math.inf, None])
+def test_the_gate_width_setter_refuses_a_width_that_is_not_positive_and_finite(width):
     model = target_network()
-    with pytest.raises(ValueError, match="gate_width"):
-        model.gate_width = -1.0
+    with pytest.raises(ValueError, match="gate_width must be positive"):
+        model.gate_width = width
+    assert model.gate_width == hm.GATE_WIDTH  # a refused width leaves the network's alone
+
+
+def test_the_gate_width_is_not_saved_so_a_loaded_network_has_the_default(tmp_path):
+    # the width is a training setting: it never changes a position, so the file need not carry it
+    model = target_network()
     model.gate_width = 0.02
     model.save(tmp_path / "g.pth")
     loaded = hm.BandNetwork.load(tmp_path / "g.pth")[0]
-    assert loaded.gate_width is None and model.gate_width == 0.02  # saving leaves the live network's width alone
+    assert loaded.gate_width == hm.GATE_WIDTH and model.gate_width == 0.02  # saving leaves the live width alone
     x, position = one_date(n=3), torch.tensor([-0.9, 0.0, -0.4], dtype=torch.float64)
-    assert torch.equal(loaded(x, position), model(x, position).position)
+    assert torch.equal(loaded(x, position).position, model(x, position).position)
 
 
 # network_hedger

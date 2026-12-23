@@ -31,6 +31,7 @@ Each section below gives one choice: what was chosen, what it implies, and why.
 | [Stable training under a fee (draft)](#stable-training-under-a-fee-draft) | Why fee training froze and collapsed, five mechanisms from a step-level probe, and the rebuilt training step: the batch's quantile as $w$, a start at the best constant band, a gate that cannot compound, a spike guard and full batches. Draft. |
 | [Round 4: the network leads at every cost (draft)](#round-4-the-network-leads-at-every-cost-draft) | 4 seeds at 3 gate widths under 3 costs. The network has the best tail at every cost and loses no bucket, but pays more at 1%, and under the fee $\rho$ grows only at $\eta$ = 0.03 and 0.3, not at the best width. Draft. |
 | [Round 5: the start of $\rho$, the gate and longer training (draft)](#round-5-the-start-of-rho-the-gate-and-longer-training-draft) | Under the fee $\rho$ leaves its start and the tail is flat in it, the gate beats no gate on 4 seeds, and 75 epochs gain nothing over 50. Draft. |
+| [Round 6: the gate's width against the CVaR level (draft)](#round-6-the-gates-width-against-the-cvar-level-draft) | A lower CVaR level does not buy $\eta$ = 0.1 the mean of $\eta$ = 0.3. $\eta$ = 0.3 trained at 95% becomes the default, and the gate and the target are always on. Draft. |
 | [The building blocks](#the-building-blocks) | Risk measures, costs and settlement each live in one file, shared by training and testing. CVaR at 95% is the default. |
 | [The pipeline](#the-pipeline) | Dataset, training and testing are three steps, so one bank serves many experiments. |
 | [How the pieces fit](#how-the-pieces-fit) | The types and functions of the pipeline, as a diagram. |
@@ -268,7 +269,7 @@ Under a fixed fee the round 2 networks had two weaknesses ([hedging-results.md, 
 
 | Change | What it does | Flag |
 |---|---|---|
-| Learned target | A third output $c_k$ moves a position that leaves the band past the edge $e_k$, a fraction $\rho_k = 0.9 \mathrm{sigmoid}(c_k)$ of the way to delta. $\rho$ starts at 0.006, so the untrained network trades to the edge. | `--learn_target` |
+| Learned target | A third output $c_k$ moves a position that leaves the band past the edge $e_k$, a fraction $\rho_k = 0.9 \mathrm{sigmoid}(c_k)$ of the way to delta. $\rho$ starts at 0.006, so the untrained network trades to the edge. | `--learn_target` (always on since round 6) |
 | Decaying rates | Each Adam rate falls by a cosine over the run, to the fraction given of its start. | `--lr_decay`, `--w_lr_decay` (removed since) |
 | Clipping | The norm of the network's gradient is capped at every step. | `--grad_clip` (removed since) |
 
@@ -378,16 +379,16 @@ Pinned by `tests/unit/test_pnl.py::test_the_gate_lets_a_fee_three_dates_ahead_re
 | Piece | Where | What |
 |---|---|---|
 | `band_trade(position, lower, upper, target, gate_width)` | `optionpricing/hedging/trades.py` | The one rule by which a band holds or trades. Returns a `Trade(position, planned, indicator)`. The network and the band baselines (`band_hedge`, `whalley_wilmott`) all call it. |
-| `hedge_pnl` | `optionpricing/hedging/pnl.py` | A policy may return a `Trade`. The cost is then `transaction_cost(planned, S, ..., indicator=indicator)` = `indicator * (ε |planned| S + f)`. A bare position keeps the old path (`no_hedge`, `delta_hedge`, the baselines, a network without a gate). |
-| `BandNetwork(..., init_rho, gate_width)` | `optionpricing/ml/hedging/hedge_model.py` | `init_rho` the starting $\rho$, default None (the old start, 0.006). `gate_width` = $\eta$, default None (no gate, returns a bare position). The width is a training setting and is not saved, so a loaded network has no gate. The cap on $\rho$ is the constant `RHO_MAX` = 0.9. |
-| `HedgeTrainConfig.gate_width`, `init_rho` | `optionpricing/ml/hedging/hedge_training.py` | $\eta$ is constant over the run. |
-| `--gate_width`, `--init_rho` | `python main.py train-hedge` | The same, as flags. |
+| `hedge_pnl` | `optionpricing/hedging/pnl.py` | A policy may return a `Trade`. The cost is then `transaction_cost(planned, S, ..., indicator=indicator)` = `indicator * (ε |planned| S + f)`. A bare position keeps the old path (`no_hedge`, `delta_hedge`, the baselines). |
+| `BandNetwork(..., init_rho, gate_width)` | `optionpricing/ml/hedging/hedge_model.py` | `init_rho` the starting $\rho$, default None (0.006, almost at the edge). `gate_width` = $\eta$, default `GATE_WIDTH` = 0.3, always positive: the network always returns a `Trade`. The width is a training setting and is not saved, so a loaded network has the default. The cap on $\rho$ is the constant `RHO_MAX` = 0.9. |
+| `HedgeTrainConfig.gate_width`, `FEE_INIT_RHO` | `optionpricing/ml/hedging/hedge_training.py` | $\eta$ is constant over the run. $\rho$ starts from the costs, with no setting: at `FEE_INIT_RHO` = 0.5 under a fixed fee, else at 0.006. |
+| `--gate_width` | `python main.py train-hedge` | The same, as a flag. |
 
 **Why $\rho$ can now start at 0.5.** Starting at 0.5 lets training move $\rho$ either way, so its direction checks the gradient: up under the fee, down under 1% alone.
 
 **Why the cap stays at 0.9.** The cap was there because without a gate the edges learn only through the target, scaled by $1 - \rho$. With the gate they also learn through how often the band is crossed, so a cap of 1 became possible, and the cap was a setting (`--rho_max`) for a while. No run ever used another value, so it went back to a constant. A checkpoint that stores the cap at 0.9 still loads, and one at another cap is refused.
 
-**$\eta$ is a bias-variance knob,** like $\kappa$. A small $\eta$ gives a gradient only to positions very near an edge, a large one to positions far inside too. It is chosen by a check (round 4 tries 3 values).
+**$\eta$ is a bias-variance knob,** like $\kappa$. A small $\eta$ gives a gradient only to positions very near an edge, a large one to positions far inside too. It is chosen by a check: round 4 tries 3 values, and round 6 fixes 0.3 ([Round 6](#round-6-the-gates-width-against-the-cvar-level-draft)).
 
 ### Short check: does $\rho$ move the right way
 
@@ -477,7 +478,7 @@ flowchart TB
 
 **The threshold is the batch's quantile (R1).** At every step $w$ is set to the 95% quantile of the batch's losses, detached, and the step lowers $w + \mathbb{E}[(L - w)^+]/(1 - \alpha)$ at that $w$. The Rockafellar-Uryasev form has its minimum in $w$ at the VaR, so its slope in $w$ is 0 there, and leaving $w$ out of the gradient loses nothing. What remains is the slope of the tail term, $\mathbb{E}[\nabla L \cdot \mathbb{1}(L > w)]/(1 - \alpha)$: the mean gradient of the tail paths, the gradient of the batch's CVaR. The tail always holds the batch's worst 5%, about 205 paths, however fast the loss falls. A learned $w$ has nothing to add, so it is gone, with its learning rate and its start on the first batch. Validation still scores the exact CVaR.
 
-**The start is the best constant band (R2).** Before the first step, `band_hedge` is tuned on the training bank under the run's costs and risk, over the test's grid of half-widths, and both band outputs start at the best one. The validation bank stays out of it. On the round 1 banks that is 0.1 shares under the fee and 0.075 under 1% alone. The tuned band trades to its edge, so with `--learn_target` and a starting $\rho$ the untrained network is that band only approximately. Epoch 0 is then the best constant band, and since the best epoch is kept, a run never returns a network worse than it on validation. The network still starts with the same band for every input. Training only has to learn where a band should differ from the constant one, which is a small change, not a 30-fold widening. `--init_half_width` sets a width by hand instead.
+**The start is the best constant band (R2).** Before the first step, `band_hedge` is tuned on the training bank under the run's costs and risk, over the test's grid of half-widths, and both band outputs start at the best one. The validation bank stays out of it. On the round 1 banks that is 0.1 shares under the fee and 0.075 under 1% alone. The tuned band trades to its edge, so with the target on and a starting $\rho$ the untrained network is that band only approximately. Epoch 0 is then the best constant band, and since the best epoch is kept, a run never returns a network worse than it on validation. The network still starts with the same band for every input. Training only has to learn where a band should differ from the constant one, which is a small change, not a 30-fold widening. `--init_half_width` sets a width by hand instead.
 
 **A held date passes the gradient on unchanged (R3).** Above: the gate's slope in the position, and the network's reading of the position, both treat the held position as a constant.
 
@@ -701,6 +702,51 @@ Seeds 1 and 2, mean of the two test CVaRs. The 50-epoch column is round 4's runs
 Nothing on the good-hedger list of round 4. The gate stays, $\rho$ keeps its start of 0.5, and training stays at 50 epochs. The gaps left are the trades under the fee at $\eta$ = 0.1 (9.3 against 7.6) and the costs and trades at 1%.
 
 **Source.** `notes/overnight_round5.ps1` (about 6.5 h of compute) wrote `artifacts/runs/hedging/2026-12-19_round5/` (histories in `artifacts/runs/hedging/2026-12-19_round5/hist/`, reports in `artifacts/runs/hedging/2026-12-19_round5/report/`, one pass line per run in `artifacts/runs/hedging/2026-12-19_round5/status.txt`, from `notes/confirm_check.py`). The tables come from `artifacts/runs/hedging/2026-12-19_round5/analysis/summary.py`, and $\rho$ on the trades from `artifacts/runs/hedging/2026-12-19_round5/analysis/rho.py` (not timed), output in `artifacts/runs/hedging/2026-12-19_round5/analysis/rho.txt`.
+
+## Round 6: the gate's width against the CVaR level (draft)
+
+> **Draft.** Information first, wording later: this section is rewritten with the rest of the hedging docs once the model is done ([`.claude/PLAN.md`, Hedging rebuild](../../.claude/PLAN.md#hedging-rebuild)).
+
+Under the fee, round 4 left a trade-off between the gate's widths. $\eta$ = 0.3 has a mean P&L <span>$</span>0.25 better than $\eta$ = 0.1, for a CVaR 95% <span>$</span>0.05 worse ([$\eta$ = 0.3 against $\eta$ = 0.1 under the fee, path by path](#eta--03-against-eta--01-under-the-fee-path-by-path)). Round 6 asks whether that preference belongs in the objective. A CVaR at a lower level $\alpha$ averages more of the paths, so it weighs the mean more. If $\eta$ = 0.1 trained at a lower $\alpha$ reaches $\eta$ = 0.3's mean with a better tail, the level is the knob. Otherwise $\eta$ = 0.3 is the better hedger. In short: it is not the knob, and $\eta$ = 0.3 trained at 95% stays the best balance.
+
+**Setting.** As in round 4: the round 1 banks, 50 epochs at a constant `lr` of 1e-2, batches of 4,096, started at the tuned band, $\rho$ started at 0.5. The fee is <span>$</span>0.05 on top of 1%, with $\kappa$ = 0.003. 16 runs: $\eta$ = 0.1 and 0.3, trained at $\alpha$ = 0.9 and 0.8, seeds 1-4. Round 4 already has $\alpha$ = 0.95 for both widths, with the same settings. Each run keeps its best epoch by its own $\alpha$. Every network is then scored at CVaR 95% on the 20,000 test paths, so the six arms share one yardstick.
+
+### Test results
+
+The values pool the 4 seeds' test paths, 80,000 P&Ls per arm.
+
+| Arm | CVaR 95% ($) | CVaR 99% ($) | VaR 95% ($) | Mean P&L ($) | Std ($) | Trades per path, seeds 1-4 |
+|---|--:|--:|--:|--:|--:|---|
+| $\eta$ = 0.1, $\alpha$ = 0.95 (round 4) | −4.656 | −5.674 | −4.044 | −1.898 | 1.468 | 8.6 to 9.8 |
+| **$\eta$ = 0.3, $\alpha$ = 0.95 (round 4)** | −4.701 | −5.805 | −4.029 | **−1.649** | 1.623 | 5.9 to 6.5 |
+| $\eta$ = 0.1, $\alpha$ = 0.9 | −4.711 | −5.839 | −4.012 | −1.809 | 1.506 | 6.8 to 9.0 |
+| $\eta$ = 0.3, $\alpha$ = 0.9 | **−4.642** | −5.716 | −3.999 | −1.806 | 1.486 | 7.8 to 8.8 |
+| $\eta$ = 0.1, $\alpha$ = 0.8 | −4.776 | −5.937 | −4.058 | −1.725 | 1.592 | 6.6 to 8.1 |
+| $\eta$ = 0.3, $\alpha$ = 0.8 | −4.777 | −5.940 | −4.036 | −1.762 | 1.513 | 5.7 to 8.4 |
+
+On the same paths, each arm minus $\eta$ = 0.3 at $\alpha$ = 0.95, with a paired bootstrap SE. A positive gap means the arm is better.
+
+| Arm | Gap in CVaR 95% ($) | Gap in CVaR 99% ($) | Gap in mean P&L ($) |
+|---|--:|--:|--:|
+| $\eta$ = 0.1, $\alpha$ = 0.95 | +0.045 ± 0.016 | +0.132 ± 0.040 | −0.248 ± 0.004 |
+| $\eta$ = 0.1, $\alpha$ = 0.9 | −0.011 ± 0.016 | −0.033 ± 0.037 | −0.160 ± 0.004 |
+| $\eta$ = 0.3, $\alpha$ = 0.9 | +0.059 ± 0.015 | +0.090 ± 0.036 | −0.156 ± 0.004 |
+| $\eta$ = 0.1, $\alpha$ = 0.8 | −0.075 ± 0.017 | −0.132 ± 0.043 | −0.075 ± 0.004 |
+| $\eta$ = 0.3, $\alpha$ = 0.8 | −0.076 ± 0.016 | −0.135 ± 0.040 | −0.112 ± 0.004 |
+
+Every arm keeps the lead over the bands of round 4. The test bank's best bands score −6.330 (Whalley-Wilmott, to delta) and −6.554 (the fixed band, to delta), against −4.64 to −4.78 for the six arms.
+
+- **$\eta$ = 0.1 at a lower $\alpha$ never reaches $\eta$ = 0.3's mean.** At $\alpha$ = 0.9 it is <span>$</span>0.16 short, for a tail that ties. At $\alpha$ = 0.8 it is <span>$</span>0.075 short, for a tail <span>$</span>0.075 worse.
+- **The level is not a mean-against-tail knob between 0.8 and 0.95.** For $\eta$ = 0.3 the mean gets worse as $\alpha$ falls: −1.649 at 0.95, −1.806 at 0.9, −1.762 at 0.8. At 0.8 both widths also lose about <span>$</span>0.075 of CVaR 95%.
+- **The mean follows the trades.** The mean P&L is close to minus the costs, and the costs follow the trade count. The 4 seeds of $\eta$ = 0.3 at $\alpha$ = 0.95 all reach a solution with about 6 trades per path and a median $\rho$ on the trades of 0.65 to 0.78. The runs at a lower $\alpha$ mostly trade 7 to 9 times, with a median $\rho$ of 0.40 to 0.58. The three of them that trade least, 5.7 to 6.8 times, come within 3 cents of its mean or beat it.
+- **$\eta$ = 0.3 at $\alpha$ = 0.9 has the best tail of the six,** 0.059 better than at 0.95 (about 4 SEs), for a mean <span>$</span>0.16 worse. A tail-first hedger would pick it. It is no part of the default.
+- **15 of 16 runs pass** the stability check. No zero-gradient or skipped step, 8 clipped steps in all. $\eta$ = 0.3 at $\alpha$ = 0.8, seed 3, fails it: its best epoch is 7, then the validation loss drifts up by <span>$</span>0.63 until epoch 29 and comes back to within <span>$</span>0.05 of its best by epoch 50. $\eta$ = 0.3 at $\alpha$ = 0.8, seed 4, has the largest gradient norm, 142, 53 times its median, and passes.
+
+### What changes
+
+$\eta$ = 0.3 becomes the default width (`GATE_WIDTH`), still a flag (`--gate_width`). It is also round 4's best width at 1% and ties at 0.1%. The network always trains through the gate, so the hard decision is gone from the network and the baselines alone keep it. The target is always on, since every run since round 3 trains it: $\rho$ starts at 0.5 under a fee and at 0.006 otherwise. A checkpoint of rounds 1 and 2, with no target output, loads with $\rho$ exactly 0 and scores as before. Training stays at $\alpha$ = 0.95.
+
+**Source.** `notes/overnight_round6.ps1` (about 3.5 h) wrote `artifacts/runs/hedging/2026-12-21_round6/` (histories in `artifacts/runs/hedging/2026-12-21_round6/hist/`, reports in `artifacts/runs/hedging/2026-12-21_round6/report/`, one pass line per run in `artifacts/runs/hedging/2026-12-21_round6/status.txt`, from `notes/confirm_check.py`). The tables, $\rho$ and the trades come from `artifacts/runs/hedging/2026-12-21_round6/analysis/round6_paired.py` (not timed, 400 resamples), output in `artifacts/runs/hedging/2026-12-21_round6/analysis/round6_paired.txt`.
 
 ## The building blocks
 
