@@ -1,6 +1,7 @@
 """Tests for optionpricing.ml.hedging.hedge_training: the Deep Hedging training loop and its validation checkpoint."""
 
 import math
+import re
 from dataclasses import asdict
 
 import numpy as np
@@ -17,7 +18,6 @@ from optionpricing.ml.hedging.hedge_dataset import HedgeDataset, hedge_bank
 from optionpricing.ml.hedging.hedge_evaluation import BAND_WIDTHS, baseline_hedger
 from optionpricing.ml.hedging.hedge_model import (
     FEATURES,
-    GATE_WIDTH,
     RHO_MAX,
     TARGET_LOGIT,
     BandNetwork,
@@ -404,38 +404,62 @@ def test_from_dict_rebuilds_a_config_with_its_nested_settings():
     assert HedgeTrainConfig.from_dict(asdict(cfg)) == cfg
 
 
-def test_a_config_saved_before_the_new_fields_existed_loads_with_their_defaults():
-    # Older checkpoints store a config without the gate.
+# Older configs: rounds 3 to 6 store learn_target, rounds 4 to 6 init_rho, round 3 init_logit and the w_lr of
+# its learned threshold, and rounds 1 to 5 rho_max. Filled in with today's defaults, a config would no longer say
+# what its run trained with, so it is refused.
+@pytest.mark.parametrize(
+    ("added", "removed"),
+    [
+        ({"learn_target": True}, ["gate_width"]),  # a field missing and a setting since removed
+        ({"init_rho": 0.5}, []),
+        ({"init_logit": -5.0, "w_lr": 0.1}, ["init_half_width"]),
+        ({"rho_max": 0.9}, []),
+    ],
+)
+def test_from_dict_refuses_a_config_of_an_older_version(added, removed):
+    values = asdict(HedgeTrainConfig(lr=3e-3)) | added
+    for name in removed:
+        del values[name]
+    missing = sorted(removed)
+    with pytest.raises(ValueError, match=re.escape(f"missing {missing}, removed {sorted(added)}")):
+        HedgeTrainConfig.from_dict(values)
+
+
+@pytest.mark.parametrize(
+    ("part", "change", "message"),
+    [
+        (
+            "hedging",
+            {"spread": 0.01},
+            "the config's hedging was saved by an older version (missing [], removed ['spread'])",
+        ),
+        ("risk", {"beta": 1.0}, "the config's risk was saved by an older version (missing [], removed ['beta'])"),
+    ],
+)
+def test_from_dict_refuses_nested_settings_of_an_older_version(part, change, message):
+    # a removed key would otherwise be a bare TypeError from the nested dataclass
     values = asdict(HedgeTrainConfig(lr=3e-3))
-    del values["gate_width"]
-    assert HedgeTrainConfig.from_dict(values) == HedgeTrainConfig(lr=3e-3)
+    values[part] |= change
+    with pytest.raises(ValueError, match=re.escape(message)):
+        HedgeTrainConfig.from_dict(values)
 
 
-@pytest.mark.parametrize("learn_target", [False, True])
-def test_a_config_with_the_removed_options_loads_with_the_default_gate(learn_target):
-    # Rounds 3 to 6 store learn_target, rounds 4 to 6 init_rho, and the ungated runs of round 5 a gate_width of
-    # None: the three options are gone, and test-hedge still reads their configs (it uses only their costs and risk)
+@pytest.mark.parametrize(("part", "name"), [("hedging", "kappa"), ("risk", "alpha")])
+def test_from_dict_refuses_nested_settings_with_a_field_missing(part, name):
+    # a missing key would otherwise take today's default without a word
     values = asdict(HedgeTrainConfig(lr=3e-3))
-    values |= {"learn_target": learn_target, "init_rho": 0.5, "gate_width": None}
-    assert HedgeTrainConfig.from_dict(values) == HedgeTrainConfig(lr=3e-3, gate_width=GATE_WIDTH)
+    del values[part][name]
+    with pytest.raises(
+        ValueError, match=re.escape(f"the config's {part} was saved by an older version (missing ['{name}']")
+    ):
+        HedgeTrainConfig.from_dict(values)
 
 
-def test_a_round_3_config_loads_without_its_removed_settings():
-    # Round 3's checkpoints store the learned threshold's rate, the decays, the clip and init_logit. They must
-    # still load for test-hedge, with init_logit read as the half-width it started at.
-    values = asdict(HedgeTrainConfig(lr=3e-3))
-    del values["init_half_width"]
-    values |= {"init_logit": -5.0, "w_lr": 0.1, "w_lr_decay": 0.1, "lr_decay": 0.1, "gate_decay": 1.0}
-    values["grad_clip"] = 5.67
-    loaded = HedgeTrainConfig.from_dict(values)
-    assert loaded == HedgeTrainConfig(lr=3e-3, init_half_width=math.log1p(math.exp(-5.0)))
-    assert loaded.init_half_width == pytest.approx(0.0067153, rel=1e-4)  # softplus(-5)
-
-
-def test_a_round_5_config_loads_without_the_cap_and_the_boundary_input():
-    # Rounds 1 to 5 store rho_max and boundary_input, both since removed: test-hedge still reads their configs
-    values = asdict(HedgeTrainConfig(lr=3e-3)) | {"rho_max": 0.9, "boundary_input": False}
-    assert HedgeTrainConfig.from_dict(values) == HedgeTrainConfig(lr=3e-3)
+def test_from_dict_refuses_a_config_without_the_gate():
+    # the ungated runs of round 5 stored gate_width None: the hard decision is no longer an option
+    values = asdict(HedgeTrainConfig(lr=3e-3)) | {"gate_width": None}
+    with pytest.raises(ValueError, match="gate_width must be positive"):
+        HedgeTrainConfig.from_dict(values)
 
 
 # HedgeTrainConfig

@@ -36,7 +36,7 @@ import math
 import os
 import statistics
 from collections import deque
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from typing import NamedTuple
 
 import torch
@@ -86,21 +86,6 @@ GUARD_FACTOR = 10.0
 # Half-widths above this would overflow `expm1` when mapped to the network's logit, in shares. A band this wide
 # never trades at all, so no real start comes near it.
 MAX_HALF_WIDTH = 700.0
-
-# Settings of older configs that no longer exist (docs/results/hedging-training.md, "What was removed").
-# `init_logit` maps to `init_half_width`; the others are dropped.
-REMOVED_SETTINGS = (
-    "w_lr",
-    "w_lr_decay",
-    "lr_decay",
-    "gate_decay",
-    "grad_clip",
-    "init_logit",
-    "rho_max",
-    "boundary_input",
-    "learn_target",
-    "init_rho",
-)
 
 
 def spike_cap(recent_norms) -> float | None:
@@ -184,7 +169,7 @@ class HedgeTrainConfig:
         is_number = isinstance(width, (int, float)) and not isinstance(width, bool)
         if width != "tuned" and not (is_number and 0 < width <= MAX_HALF_WIDTH):
             raise ValueError(f"init_half_width must be 'tuned' or in (0, {MAX_HALF_WIDTH}] shares, got {width!r}")
-        # None, the hard decision of older configs, is refused: the network always trains through the gate
+        # None, the hard decision, is refused: the network always trains through the gate
         if self.gate_width is None or not (self.gate_width > 0 and math.isfinite(self.gate_width)):
             raise ValueError(f"gate_width must be positive and finite, got {self.gate_width}")
 
@@ -192,20 +177,34 @@ class HedgeTrainConfig:
     def from_dict(cls, values: dict) -> "HedgeTrainConfig":
         """Rebuild a config from `dataclasses.asdict(config)`, as a checkpoint stores it.
 
-        An older config's `REMOVED_SETTINGS` are dropped (`BandNetwork.load` refuses a network that needs
-        `boundary_input` or another `rho_max`), its `init_logit` becomes the half-width it started at,
-        `softplus(init_logit)`, and a `gate_width` of None (the hard decision) becomes `GATE_WIDTH`. So its
-        checkpoint still loads and `test-hedge` still scores it. Its training is reproduced only by the code of
-        its time (git history).
+        Only the current fields load, in the config and in its `hedging` and `risk`. A config with a field missing
+        or a setting since removed was saved by an older version, and is refused rather than filled in with today's
+        defaults, which may not be what it trained with.
+
+        Raises:
+            ValueError: for a missing field or one since removed, and as `HedgeTrainConfig`, `HedgeSettings` and
+                `RiskMeasure` for an invalid value.
         """
-        values = dict(values)
-        if "init_logit" in values and "init_half_width" not in values:
-            values["init_half_width"] = math.log1p(math.exp(values["init_logit"]))
-        if values.get("gate_width", GATE_WIDTH) is None:
-            values["gate_width"] = GATE_WIDTH
-        for name in REMOVED_SETTINGS:
-            values.pop(name, None)
+        _check_fields(cls, values, "config")
+        _check_fields(HedgeSettings, values["hedging"], "config's hedging")
+        _check_fields(RiskMeasure, values["risk"], "config's risk")
         return cls(**{**values, "hedging": HedgeSettings(**values["hedging"]), "risk": RiskMeasure(**values["risk"])})
+
+
+def _check_fields(kind: type, values: dict, label: str) -> None:
+    """Refuse `values` unless its keys are exactly the fields of the dataclass `kind`: another set of keys was
+    saved by an older version.
+
+    Raises:
+        ValueError: naming the missing and the removed keys, with `label` for what `values` is.
+    """
+    names = {f.name for f in fields(kind)}
+    missing, removed = sorted(names - set(values)), sorted(set(values) - names)
+    if missing or removed:
+        raise ValueError(
+            f"the {label} was saved by an older version (missing {missing}, removed {removed}): its training is "
+            "reproduced only by the code of its time (git history)"
+        )
 
 
 class TrainReport(NamedTuple):

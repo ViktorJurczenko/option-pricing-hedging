@@ -306,42 +306,32 @@ class BandNetwork(nn.Module):
     def load(cls, path: str | os.PathLike) -> tuple["BandNetwork", dict]:
         """Rebuild a network saved by `save`. Returns `(network, extra)`.
 
-        Older files load and score unchanged. A network saved while the cap on `ρ` was a setting stored it: at the
-        cap every network used, `RHO_MAX`, it is dropped. A network saved while the target was optional may have
-        two outputs (rounds 1 and 2): it gets a third whose `ρ` is exactly 0, so it still trades to its edge. The
-        `learn_target` and `gate_width` it stored are dropped.
+        Only the current network loads. A file saved by an older version of it is refused, rather than converted:
+        one that reads another number of features, misses a setting or stores one since removed, or has other layers (the two
+        outputs of a network without the target). Score it with the code of its time (git history).
 
         Raises:
-            ValueError: if the file was not written by `BandNetwork.save`, or the network reads the boundary
-                distance or was trained at another cap on `ρ`, two options since removed.
+            ValueError: if the file was not written by `BandNetwork.save`, or was written by an older version of it.
         """
         checkpoint = torch.load(path, map_location="cpu", weights_only=True)
         if not isinstance(checkpoint, dict) or checkpoint.get("format") != FORMAT:
             raise ValueError(f"'{path}' is not a hedge policy (BandNetwork.save, format '{FORMAT}')")
+        older = f"'{path}' was saved by an older version of the network"
+        hint = "Score it with the code of its time (git history)."
         n = checkpoint["n_features"]
         if n != len(FEATURES):
-            raise ValueError(
-                f"'{path}' reads {n} features, not {len(FEATURES)}: it was trained with the boundary distance, an "
-                "input since removed. Train it again, or score it with the code of its time (git history)."
-            )
-        hparams = dict(checkpoint["hparams"])
-        for name in ("learn_target", "gate_width"):  # options since removed
-            hparams.pop(name, None)
-        rho_max = hparams.pop("rho_max", RHO_MAX)
-        if rho_max != RHO_MAX:
-            raise ValueError(
-                f"'{path}' was trained at a cap on rho of {rho_max}, not {RHO_MAX}: the cap is no longer a "
-                "setting. Score it with the code of its time (git history)."
-            )
+            raise ValueError(f"{older}: it reads {n} features, not {len(FEATURES)}. {hint}")
+        hparams = checkpoint["hparams"]
+        # a missing setting would take today's default without a word, and the activation is not in the weights
+        current = set(cls(torch.zeros(n), torch.ones(n)).hparams)
+        missing, removed = sorted(current - set(hparams)), sorted(set(hparams) - current)
+        if missing or removed:
+            raise ValueError(f"{older}: settings missing {missing}, removed {removed}. {hint}")
         model = cls(torch.zeros(n), torch.ones(n), **hparams)
-        state = dict(checkpoint["state_dict"])
-        out = f"net.{len(model.net) - 1}"
-        if state[f"{out}.weight"].shape[0] == 2:
-            # a target logit of -inf: ρ = RHO_MAX sigmoid(-inf) = 0 exactly, so the target is the edge itself
-            weight, bias = state[f"{out}.weight"], state[f"{out}.bias"]
-            state[f"{out}.weight"] = torch.cat([weight, torch.zeros_like(weight[:1])])
-            state[f"{out}.bias"] = torch.cat([bias, torch.full_like(bias[:1], -math.inf)])
-        model.load_state_dict(state)
+        try:
+            model.load_state_dict(checkpoint["state_dict"])
+        except RuntimeError as error:  # another layer shape, as the two outputs of a network without the target
+            raise ValueError(f"{older}: its weights do not fit the network of its settings. {hint}") from error
         return model, checkpoint["extra"]
 
 

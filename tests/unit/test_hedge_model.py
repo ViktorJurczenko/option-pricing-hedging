@@ -1,6 +1,7 @@
 """Tests for optionpricing.ml.hedging.hedge_model: the band network, its inputs and its feature statistics."""
 
 import math
+import re
 
 import pytest
 import torch
@@ -320,76 +321,54 @@ def test_save_and_load_keep_the_target_output(tmp_path):
     torch.testing.assert_close(loaded(x, position).position, model(x, position).position, rtol=0, atol=0)
 
 
-def two_output_checkpoint(model, path):
-    """Save `model` as rounds 1 and 2 did, before the target was always on: two outputs (its band logits),
-    `learn_target` False in the hparams, no `init_rho`. Returns the path."""
-    model.save(path)
-    checkpoint = torch.load(path, weights_only=True)
-    out = f"net.{len(model.net) - 1}"
-    for key in (f"{out}.weight", f"{out}.bias"):
-        checkpoint["state_dict"][key] = checkpoint["state_dict"][key][:2]
-    del checkpoint["hparams"]["init_rho"]
-    checkpoint["hparams"]["learn_target"] = False
-    torch.save(checkpoint, path)
-    return path
-
-
-def test_a_network_saved_with_two_outputs_loads_as_a_plain_band_that_trades_to_its_edge(tmp_path):
-    # Rounds 1 and 2 saved networks with no target output. Loaded with an untrained target, rho = 0.006, they
-    # would trade 0.6% of the way past the edge, not as they were trained and scored: rho must be exactly 0.
-    torch.manual_seed(0)
-    model = make_network(depth=2, width=8)
-    for p in model.parameters():  # random weights, so every scenario has its own band
-        torch.nn.init.normal_(p, std=0.5)
-    loaded, _ = hm.BandNetwork.load(two_output_checkpoint(model, tmp_path / "old.pth"))
-    x = one_date(n=6, seed=4)
-    position = torch.tensor([-2.0, -0.4, 0.0, 1.0, -0.41, 3.0], dtype=torch.float64)
-    lower, upper = model.band(x, position)
-    torch.testing.assert_close(loaded.band(x, position), (lower, upper), rtol=0, atol=0)  # the same band
-    assert torch.equal(loaded.target_fraction(x, position), torch.zeros(6, dtype=torch.float64))
-    # the hard rule's trade to the nearest edge, bit for bit
-    assert torch.equal(loaded(x, position).position, band_trade(position, lower, upper).position)
-
-
-def test_a_network_that_stored_the_removed_options_loads_with_the_default_gate(tmp_path):
-    # rounds 3 to 6 stored learn_target True and gate_width None in their hparams
-    model = target_network(c=1.3)
-    loaded, _ = hm.BandNetwork.load(resaved(model, tmp_path, learn_target=True, gate_width=None))
-    assert loaded.gate_width == hm.GATE_WIDTH
-    x, position = one_date(n=3), torch.tensor([-0.9, 0.0, -0.4], dtype=torch.float64)
-    torch.testing.assert_close(loaded(x, position).position, model(x, position).position, rtol=0, atol=0)
-
-
-def resaved(model, tmp_path, n_features=None, **hparams):
-    """Save `model`, then rewrite its checkpoint as an older code would have saved it: another feature count, or
-    extra hparams. Returns the path."""
+def resaved(model, tmp_path, n_features=None, outputs=None, drop=(), **hparams):
+    """Save `model`, then rewrite its checkpoint as an older code would have saved it: another feature count, only
+    the first `outputs` outputs, the hparams in `drop` left out, or extra hparams. Returns the path."""
     path = tmp_path / "old.pth"
     model.save(path)
     checkpoint = torch.load(path, weights_only=True)
     checkpoint["hparams"] |= hparams
+    for name in drop:
+        del checkpoint["hparams"][name]
     if n_features is not None:
         checkpoint["n_features"] = n_features
+    if outputs is not None:
+        out = f"net.{len(model.net) - 1}"
+        for key in (f"{out}.weight", f"{out}.bias"):
+            checkpoint["state_dict"][key] = checkpoint["state_dict"][key][:outputs]
     torch.save(checkpoint, path)
     return path
 
 
-def test_a_network_saved_with_the_cap_as_a_setting_loads_unchanged_at_that_cap(tmp_path):
-    # rounds 3 to 5 stored rho_max = 0.9 in their hparams: they must keep loading, with the same positions
-    model = target_network(c=1.3)
-    loaded, _ = hm.BandNetwork.load(resaved(model, tmp_path, rho_max=hm.RHO_MAX))
-    x, position = one_date(n=3), torch.tensor([-0.9, 0.0, -0.4], dtype=torch.float64)
-    torch.testing.assert_close(loaded(x, position).position, model(x, position).position, rtol=0, atol=0)
+# Each refusal stands for a format that once loaded through conversion code, since removed. Loaded silently, such a
+# network would trade otherwise than it was trained (another cap on rho, no target), or fail on a bare shape error.
+@pytest.mark.parametrize(
+    ("hparams", "drop", "message"),
+    [
+        ({"learn_target": True}, (), "missing [], removed ['learn_target']"),  # rounds 3 to 6
+        ({"gate_width": None}, (), "missing [], removed ['gate_width']"),
+        ({"rho_max": 1.0}, (), "missing [], removed ['rho_max']"),  # rounds 3 to 5, at 0.9
+        ({"rho_max": 0.9, "learn_target": True}, (), "missing [], removed ['learn_target', 'rho_max']"),
+        # rounds 1 and 2 had no init_rho. A missing activation would load as silu without a word, since the weights
+        # do not record it.
+        ({}, ("init_rho",), "missing ['init_rho'], removed []"),
+        ({}, ("activation",), "missing ['activation'], removed []"),
+    ],
+)
+def test_load_refuses_a_network_whose_settings_are_not_the_current_ones(tmp_path, hparams, drop, message):
+    with pytest.raises(ValueError, match=re.escape(f"older version of the network: settings {message}.")):
+        hm.BandNetwork.load(resaved(target_network(), tmp_path, drop=drop, **hparams))
 
 
-def test_a_network_trained_at_another_cap_is_refused(tmp_path):
-    # loaded at RHO_MAX it would trade to another target than it was trained for, without a word
-    with pytest.raises(ValueError, match="cap on rho of 1.0"):
-        hm.BandNetwork.load(resaved(target_network(), tmp_path, rho_max=1.0))
+def test_load_refuses_a_network_with_two_outputs(tmp_path):
+    # rounds 1 and 2 saved networks with no target output, which loaded with rho = 0 through a padding since removed
+    with pytest.raises(ValueError, match="its weights do not fit"):
+        hm.BandNetwork.load(resaved(make_network(), tmp_path, outputs=2))
 
 
-def test_a_network_that_reads_the_boundary_distance_is_refused(tmp_path):
-    # the 7th feature no longer exists, so such a network cannot be fed: say why rather than fail on a shape
-    with pytest.raises(ValueError, match="boundary distance"):
+def test_load_refuses_a_network_that_reads_another_number_of_features(tmp_path):
+    # the boundary distance was a 7th feature: such a network cannot be fed, so say why rather than fail on a shape
+    with pytest.raises(ValueError, match="it reads 7 features, not 6"):
         hm.BandNetwork.load(resaved(make_network(), tmp_path, n_features=7))
 
 

@@ -386,7 +386,7 @@ Pinned by `tests/unit/test_pnl.py::test_the_gate_lets_a_fee_three_dates_ahead_re
 
 **Why $\rho$ can now start at 0.5.** Starting at 0.5 lets training move $\rho$ either way, so its direction checks the gradient: up under the fee, down under 1% alone.
 
-**Why the cap stays at 0.9.** The cap was there because without a gate the edges learn only through the target, scaled by $1 - \rho$. With the gate they also learn through how often the band is crossed, so a cap of 1 became possible, and the cap was a setting (`--rho_max`) for a while. No run ever used another value, so it went back to a constant. A checkpoint that stores the cap at 0.9 still loads, and one at another cap is refused.
+**Why the cap stays at 0.9.** The cap was there because without a gate the edges learn only through the target, scaled by $1 - \rho$. With the gate they also learn through how often the band is crossed, so a cap of 1 became possible, and the cap was a setting (`--rho_max`) for a while. No run ever used another value, so it went back to a constant. Rounds 4 and 5 stored the cap at 0.9, and their networks were saved again without it.
 
 **$\eta$ is a bias-variance knob,** like $\kappa$. A small $\eta$ gives a gradient only to positions very near an edge, a large one to positions far inside too. It is chosen by a check: round 4 tries 3 values, and round 6 fixes 0.3 ([Round 6](#round-6-the-gates-width-against-the-cvar-level-draft)).
 
@@ -507,7 +507,7 @@ Each fix replaced a setting instead of adding one, and the settings that round 3
 | `grad_clip` | a fixed cap on the gradient norm | replaced by the spike guard, which needs no setting |
 | `init_logit` | the band's starting logit | replaced by `init_half_width`, a width in shares or `"tuned"` |
 
-The checkpoints of rounds 2 and 3 still load, and `test-hedge` still scores them: `HedgeTrainConfig.from_dict` drops the removed keys and reads `init_logit` as the half-width it started at. Their training is reproduced only by the code of its time, commit `20f7a85` (`git checkout 20f7a85`), and round 3's run script is kept as `notes/overnight_round3.ps1`.
+The checkpoints of rounds 1 to 3 no longer load. `BandNetwork.load` and `HedgeTrainConfig.from_dict` refuse a file saved by an older version, rather than convert it. Their test reports and analyses stay with the runs. Their training and scoring are reproduced only by the code of their time, commit `20f7a85` (`git checkout 20f7a85`), and round 3's run script is kept as `notes/overnight_round3.ps1`.
 
 ### The confirmation runs
 
@@ -744,7 +744,7 @@ Every arm keeps the lead over the bands of round 4. The test bank's best bands s
 
 ### What changes
 
-$\eta$ = 0.3 becomes the default width (`GATE_WIDTH`), still a flag (`--gate_width`). It is also round 4's best width at 1% and ties at 0.1%. The network always trains through the gate, so the hard decision is gone from the network and the baselines alone keep it. The target is always on, since every run since round 3 trains it: $\rho$ starts at 0.5 under a fee and at 0.006 otherwise. A checkpoint of rounds 1 and 2, with no target output, loads with $\rho$ exactly 0 and scores as before. Training stays at $\alpha$ = 0.95.
+$\eta$ = 0.3 becomes the default width (`GATE_WIDTH`), still a flag (`--gate_width`). It is also round 4's best width at 1% and ties at 0.1%. The network always trains through the gate, so the hard decision is gone from the network and the baselines alone keep it. The target is always on, since every run since round 3 trains it: $\rho$ starts at 0.5 under a fee and at 0.006 otherwise. Older checkpoints no longer load. The gated networks of rounds 4 to 6 were saved again in the current format and score bit for bit as before. The others, rounds 1 to 3 and round 5's ungated runs, keep their test reports. Training stays at $\alpha$ = 0.95.
 
 **Source.** `notes/overnight_round6.ps1` (about 3.5 h) wrote `artifacts/runs/hedging/2026-12-21_round6/` (histories in `artifacts/runs/hedging/2026-12-21_round6/hist/`, reports in `artifacts/runs/hedging/2026-12-21_round6/report/`, one pass line per run in `artifacts/runs/hedging/2026-12-21_round6/status.txt`, from `notes/confirm_check.py`). The tables, $\rho$ and the trades come from `artifacts/runs/hedging/2026-12-21_round6/analysis/round6_paired.py` (not timed, 400 resamples), output in `artifacts/runs/hedging/2026-12-21_round6/analysis/round6_paired.txt`.
 
