@@ -11,6 +11,14 @@ Entry format:
 **Links:** commits `abc1234`..., BUGS entries, docs/results, README section.
 ```
 
+## Agent tooling tune-up (2026-12-24 -> 2026-12-24, done)
+- The commit gate runs on the PowerShell tool as well as Bash, reads PowerShell here-strings, and recognises git by path, in quotes and after global options.
+- Moved the review agents and `test-agent` to the current Sonnet and Opus.
+- Rewrote `write-tests` without its stale claims, and thinned CLAUDE.md to what skills, hooks and `docs/architecture.md` don't already say.
+
+**Outcome:** CLAUDE.md is 3.6 kB instead of 8.8 kB, and no rule was dropped.
+**Links:** [B-054](BUGS.md#b-054).
+
 ## Surrogate page rewrite (2026-12-02 -> 2026-12-02, done)
 - Renamed `docs/results/surrogate-training.md` to `docs/results/surrogate.md` and reordered it as dataset (teacher, sampling, test grid), loss, architecture, results, with plain `$...$` LaTeX math, the README's tone and no decisions table, under its former size.
 - Figures were drawn (teacher convergence, the premium, width per seed, an error map, the exercise boundary) and dropped: they did not help the explanations.

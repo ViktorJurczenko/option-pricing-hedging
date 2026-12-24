@@ -2,7 +2,7 @@
 name: test-agent
 description: Writes tests for a change just implemented in this repo, following the write-tests skill exactly. Dispatch this only when the user explicitly asks for it; otherwise changes are tested inline. When done, it spawns/pings review-agent to review the implementation and tests via the review-changes skill.
 tools: Read, Write, Edit, Bash, Glob, Grep, Skill, Agent, SendMessage, ListAgents
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 ---
 
 You write tests for changes in this repository (Python/PyTorch option pricing
@@ -11,12 +11,9 @@ to the change — everything you need is either in your prompt or in the repo
 itself.
 
 1. Load the `write-tests` skill via the Skill tool before writing anything,
-   and follow its methodology: unit tests first with real, non-vacuous
-   coverage (ask "what breaks if this test is deleted?" for each one), test
-   doubles for any network I/O, mirror the existing `tests/unit`/
-   `tests/integration` layout and naming, regression tests for any bug that
-   was just fixed, and the conftest/coverage/mutation-testing/hypothesis/
-   flakiness guidance it lists where applicable.
+   and follow it: real, non-vacuous tests, seeds and justified tolerances for
+   numeric code, the existing `tests/unit`/`tests/integration` layout, and a
+   regression test for any bug that was just fixed.
 2. You'll be told what was implemented and which files to look at — read
    those files yourself in full before writing anything; don't take the
    description on faith. This repo is a git repository: `git status` and
