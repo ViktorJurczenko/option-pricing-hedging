@@ -413,3 +413,65 @@ def test_post_edit_reports_what_ruff_cannot_fix(monkeypatch, capsys):
 def test_stop_counts_a_new_untracked_package_as_code():
     assert stop_check.needs_doc_reminder(["optionpricing/newpkg/"])
     assert not stop_check.needs_doc_reminder(["docs/newdir/"])
+
+
+# ------------------------------------------- commits from PowerShell (B-054)
+
+
+def test_pre_commit_runs_on_both_shell_tools():
+    # B-054: the matcher was "Bash", so a commit from the PowerShell tool skipped every check.
+    # A matcher of names and `|` is an exact list of tool names.
+    settings = json.loads((ROOT / ".claude" / "settings.json").read_text(encoding="utf-8"))
+    assert set(settings["hooks"]["PreToolUse"][0]["matcher"].split("|")) == {"Bash", "PowerShell"}
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+@pytest.mark.parametrize("quote", ["'", '"'])
+def test_pre_commit_reads_a_powershell_here_string(quote, newline):
+    lines = [f"git commit -m @{quote}", "fix: x", "", TRAILER, f"{quote}@", "git log -1"]
+    assert pre_commit.commit_message(newline.join(lines)) == f"fix: x\n\n{TRAILER}"
+
+
+def test_pre_commit_joins_here_strings_and_quoted_dash_m_in_order():
+    command = f"git commit -m 'fix: x' -m @'\nWhy -m \"this\" matters.\n\n{TRAILER}\n'@"
+    assert pre_commit.commit_message(command) == f'fix: x\n\nWhy -m "this" matters.\n\n{TRAILER}'
+
+
+def test_pre_commit_blocks_a_here_string_piped_to_git(monkeypatch, capsys):
+    # the message is outside the git command, so it is not read: block rather than skip the check
+    passed = type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+    monkeypatch.setattr(pre_commit, "run", lambda cmd, timeout: passed)
+    monkeypatch.setattr(pre_commit, "changed_files", lambda: [])
+    feed(monkeypatch, {"tool_name": "PowerShell", "tool_input": {"command": "$message | git commit -F -"}})
+    assert pre_commit.main() == 2
+    assert "commit message not found" in capsys.readouterr().err
+
+
+def test_pre_commit_recognises_git_exe():
+    assert pre_commit.is_commit("& git.exe commit -m x")
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        r'& "C:\Program Files\Git\cmd\git.exe" commit -m x',
+        r"C:\Git\cmd\git.exe commit -m x",
+        "/usr/bin/git commit -m x",
+        "& 'git' commit -m x",
+        "git --no-pager commit -m x",
+        'git -C "my dir" commit -m x',
+        'git -c user.name="A B" commit -m x',
+        "git --git-dir .git --work-tree=. commit -m x",
+    ],
+)
+def test_pre_commit_recognises_git_by_path_or_quoted_and_with_global_options(command):
+    # B-054: each of these skipped the gate
+    assert pre_commit.is_commit(command)
+
+
+@pytest.mark.parametrize(
+    "command",
+    ['grep -n "git commit" notes.md', "git --no-pager log --grep commit", 'git -C "my dir" status', "cat .git/config"],
+)
+def test_pre_commit_ignores_commands_that_only_mention_or_resemble_a_commit(command):
+    assert not pre_commit.is_commit(command)

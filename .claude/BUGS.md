@@ -31,6 +31,7 @@ Open and deferred issues first, then newest first.
 
 | ID | Title | Area | Status | Found |
 |---|---|---|---|---|
+| [B-054](#b-054) | A commit run from PowerShell skipped the commit gate | Tooling and tests | fixed | 2026-12-24 |
 | [B-053](#b-053) | Every commit was blocked because the hooks ran a Python without ruff or pytest | Tooling and tests | fixed | 2026-12-20 |
 | [B-052](#b-052) | HedgeTrainConfig accepted True and overflowing values as a starting half-width | Hedging and RL | fixed | 2026-12-14 |
 | [B-051](#b-051) | Zero-gradient steps could set the spike guard's cap to 0 | Hedging and RL | fixed | 2026-12-14 |
@@ -1699,6 +1700,22 @@ deterministic evaluation action was updated to match
 (`AmericanHedging/Hedge.py`, `scripts/test_hedge.py`).
 
 ## Tooling and tests
+
+<a id="b-054"></a>
+
+### B-054 A commit run from PowerShell skipped the commit gate
+
+Status: fixed · Found: 2026-12-24 · Files: `.claude/settings.json`, `.claude/hooks/pre_commit.py`
+
+**Symptom:** found by reading the config during an audit of the agent setup. The `PreToolUse` matcher was `Bash`, and PowerShell is the primary shell on this machine, so `git commit` from the PowerShell tool ran no message check, ruff, unit test or mutation check.
+
+**Root cause:** a matcher made of names is an exact match on the tool name, and the PowerShell tool is named `PowerShell`. The hook also read only Bash heredocs and quoted `-m` arguments, so matching both tools alone would have blocked every PowerShell here-string commit.
+
+**Impact:** any commit made through PowerShell was unchecked. Which past commits used it is not recorded.
+
+**Fix:** the matcher is `Bash|PowerShell`, and `commit_message` reads `-m @'...'@` and `-m @"..."@` with either line ending. A message piped into `git commit -F -` is blocked as not found. The deep review then found that git by full path or in quotes, and global options such as `--no-pager` or a quoted `-C` directory, also skipped the gate. `is_commit` recognises those too.
+
+**Regression test:** `test_pre_commit_runs_on_both_shell_tools` and `test_pre_commit_reads_a_powershell_here_string` and `test_pre_commit_recognises_git_by_path_or_quoted_and_with_global_options`, which fail without the fix.
 
 <a id="b-053"></a>
 

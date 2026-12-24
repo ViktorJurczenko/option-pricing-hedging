@@ -1,5 +1,5 @@
 """
-PreToolUse hook (Bash): the commit gate. For a `git commit` command it checks,
+PreToolUse hook (Bash and PowerShell): the commit gate. For a `git commit` command it checks,
 in order, and blocks the commit (exit code 2, reasons on stderr) on failure:
 
 1. the message: Conventional Commits subject with an allowed type and scope,
@@ -9,7 +9,7 @@ in order, and blocks the commit (exit code 2, reasons on stderr) on failure:
 4. the mutation check, when a file it depends on changed (it finds mutants
    by exact source text, so a reformat can break it: .claude/BUGS.md, B-034).
 
-Any other Bash command passes through untouched (exit 0).
+Any other shell command passes through untouched (exit 0).
 """
 
 import json
@@ -33,15 +33,22 @@ MUTATION_INPUTS = (
 )
 
 
-# `git`, optionally with `-C <dir>`/`-c <key=value>` before the subcommand, then `commit`
-# (not `commit-tree`); preceded by the start, whitespace, a separator or `(`.
-COMMIT_RE = re.compile(r"(?:^|[\s;&|(])git(?:\s+-[Cc]\s+\S+)*\s+commit(?![\w-])")
+# git as a shell runs it: bare or after a path (`git`, `C:\...\git.exe`), or that whole
+# path in quotes (`& "C:\Program Files\...\git.exe"`). A quote is only taken when it closes
+# right after `git`, so `grep "git commit"` does not count.
+GIT = r"""(?:(?:^|[\s;&|(])(?:[^\s"';&|()]*[\\/])?git(?:\.exe)?|(["'])(?:[^"'\n]*[\\/])?git(?:\.exe)?\1)"""
+# An option's value, quoted parts included: `"my dir"`, `user.name="A B"`.
+VALUE = r"""(?:"[^"]*"|'[^']*'|[^\s"';&|])+"""
+# git, its global options, then `commit` (not `commit-tree`).
+OPTION = rf"(?:(?:-[Cc]|--git-dir|--work-tree|--namespace)\s+{VALUE}|--[\w-]+(?:={VALUE})?|-[pP])"
+COMMIT_RE = re.compile(rf"{GIT}(?:\s+{OPTION})*\s+commit(?![\w-])")
 # A heredoc body: `<<EOF`, `<<'EOF'` or `<<"EOF"` (optionally `<<-`), the body, the delimiter alone on its line.
 HEREDOC = r"<<-?\s*([\"']?)(\w+)\1[^\n]*\n(.*?)\n\s*\2[ \t]*(?=\n|$|\))"
 FILE_HEREDOC_RE = re.compile(r"-F\s+-\s*" + HEREDOC, re.S)
 SUBSHELL_HEREDOC_RE = re.compile(r"-[a-zA-Z]*m\s+\"\$\(cat\s+" + HEREDOC, re.S)
-# Each -m (or a flag group ending in m, like -am) with a quoted argument.
-DASH_M_RE = re.compile(r"""(?:^|\s)-[a-zA-Z]*m\s+(["'])(.*?)(?<!\\)\1""", re.S)
+# Each -m (or a flag group ending in m, like -am) with its argument: a PowerShell
+# here-string (`@'` ... `'@` on lines of their own; groups 1-2) or a quoted string (groups 3-4).
+DASH_M_RE = re.compile(r"""(?:^|\s)-[a-zA-Z]*m\s+(?:@(["'])[ \t]*\n(.*?)\n\1@|(["'])(.*?)(?<!\\)\3)""", re.S)
 # Per-check limits, seconds: together below the hook's 600 s timeout in .claude/settings.json,
 # so a hung check blocks the commit instead of the harness timing the hook out (which lets it through).
 TIMEOUTS = {"ruff format --check": 60, "ruff check": 60, "unit tests": 240, "mutation check": 200}
@@ -54,19 +61,23 @@ def is_commit(command: str) -> bool:
 
 def commit_message(command: str) -> str | None:
     """
-    The commit message a `git commit` command passes, in the forms agents use:
+    The commit message a `git commit` command passes, in the forms agents use
+    from Bash and PowerShell:
 
     - `-F - <<'EOF'` ... `EOF` (any heredoc quoting);
     - `-m "$(cat <<'EOF'` ... `EOF` `)"`;
-    - one or more `-m "..."`/`-m '...'` (or `-am`), joined by blank lines as git does.
+    - one or more `-m "..."`/`-m '...'`/`-m @'` ... `'@` (or `-am`), joined by
+      blank lines as git does.
 
-    Returns None when it gives none of these (an editor, `-F <file>`, `--no-edit`).
+    Returns None when it gives none of these (an editor, `-F <file>`, `--no-edit`,
+    a message piped into `git commit -F -`).
     """
+    command = command.replace("\r\n", "\n")
     for pattern in (FILE_HEREDOC_RE, SUBSHELL_HEREDOC_RE):
         match = pattern.search(command)
         if match:
             return match.group(3)
-    parts = [m.group(2) for m in DASH_M_RE.finditer(command)]
+    parts = [m.group(2) if m.group(1) else m.group(4) for m in DASH_M_RE.finditer(command)]
     return "\n\n".join(parts) if parts else None
 
 
@@ -123,7 +134,7 @@ def main() -> int:
         if "--no-edit" not in command:
             problems.append(
                 'commit message not found: pass it with -m "...", -m "$(cat <<\'EOF\' ... EOF)" '
-                "or a `-F - <<'EOF'` heredoc"
+                "or a `-F - <<'EOF'` heredoc (in PowerShell, -m @' ... '@)"
             )
     else:
         problems += [f"commit message: {p}" for p in message_problems(message)]
