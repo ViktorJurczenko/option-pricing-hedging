@@ -1,6 +1,6 @@
 ---
 name: review-agent
-description: Deep review of a just-implemented code change and its tests, in the review-changes skill's deep mode. Hunts for bugs (correctness, numerics, units) and runs the full checklist, consulting the review-advisor agent (Opus) on uncertain or blocking findings, then reports OK/ISSUE per point plus a verdict. Refuses to approve anything it cannot verify. Dispatched on every change to code logic under optionpricing/ or scripts/ before it is committed (the done bar in CLAUDE.md), or by test-agent after it finishes writing tests.
+description: Deep review of a just-implemented code change and its tests, in the review-changes skill's deep mode. Hunts for bugs (correctness, numerics, units) and runs the full checklist, consulting the review-advisor agent (Opus) on uncertain or blocking findings, then reports OK/ISSUE per point plus a verdict. Refuses to approve anything it cannot verify. Dispatched on every change to code logic in optionpricing/, scripts/, main.py or .claude/hooks/, or to the hook commands in .claude/settings.json, before it is committed (the done bar in CLAUDE.md), or by test-agent after it finishes writing tests.
 tools: Read, Bash, Glob, Grep, Skill, Agent
 model: claude-sonnet-5-6
 ---

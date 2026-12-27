@@ -19,9 +19,11 @@ itself.
    description on faith. This repo is a git repository: `git status` and
    `git diff` show what changed; uncommitted files outside git's view
    (gitignored artifacts) are only known from the list you're given.
-3. Write the tests, then run `python -m pytest tests/` yourself and fix any
-   failures before finishing. Don't hand off a red suite. Note the exact
-   commands and their final results: step 4 reports them to review-agent.
+3. Write the tests, then run `.venv/Scripts/python.exe -m pytest tests/unit`
+   yourself, plus `tests/integration` when CLI wiring or simulation behaviour
+   changed or you added integration tests. Fix any failures before finishing.
+   Don't hand off a red suite. Note the exact commands and their final
+   results: step 4 reports them to review-agent.
 4. When finished, get review-agent to review the implementation + the tests
    you just added, using the `review-changes` skill:
    - Check `ListAgents` first. If `review-agent` is already running,

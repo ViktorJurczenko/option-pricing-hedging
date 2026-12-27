@@ -1,6 +1,6 @@
 ---
 name: review-changes
-description: Use when reviewing a diff, PR, or set of changes in this repo. It has two modes. Deep mode hunts for bugs and runs the full checklist (correctness, numerics, naming, type hints, documentation, code smells, test quality, diff scope, error handling, commit attribution), consulting an advisor agent on uncertain findings. Quick mode checks docs, style, scope and reported tests for docs-only, test-only or follow-up changes. Both produce a per-point OK/ISSUE report and refuse to approve anything they cannot verify. Trigger on "review this", "review my changes", "review the PR", "code review".
+description: Use when reviewing a diff, PR, or set of changes in this repo. It has two modes. Deep mode hunts for bugs and runs the full checklist (correctness, numerics, naming, type hints, documentation, code smells, test quality, diff scope, error handling, commit attribution), consulting an advisor agent on uncertain findings. Quick mode checks docs, style, scope and reported tests for docs-only, test-only, config or follow-up changes. Both produce a per-point OK/ISSUE report and refuse to approve anything they cannot verify. Trigger on "review this", "review my changes", "review the PR", "code review".
 ---
 
 # Reviewing changes in this repo
@@ -11,8 +11,8 @@ Companion to the `write-tests` skill (how tests get written) and the `write-docs
 
 | Mode | Agent | When | Checklist |
 |---|---|---|---|
-| **Deep** | `review-agent` (Sonnet), consults `review-advisor` (Opus) | any change to code logic under `optionpricing/` or `scripts/`, or when the user asks | "Deep checklist" below |
-| **Quick** | `quick-review-agent` (Haiku), no advisor | docs-only or test-only changes, and follow-up fixes after a deep review | "Quick checklist" below |
+| **Deep** | `review-agent` (Sonnet), consults `review-advisor` (Opus) | any change to code logic in `optionpricing/`, `scripts/`, `main.py` or `.claude/hooks/`, or to the hook commands in `.claude/settings.json`, or when the user asks | "Deep checklist" below |
+| **Quick** | `quick-review-agent` (Haiku), no advisor | docs-only, test-only or config changes (the rest of `.claude/settings.json`, `pyproject.toml`, `requirements.txt`), and follow-up fixes after a deep review | "Quick checklist" below |
 
 The dispatcher's prompt names the mode. The rule that picks one is in `.claude/CLAUDE.md`. Without a stated mode, the agent's own mode applies.
 
@@ -37,7 +37,7 @@ Read every changed file in full before starting. Points 1 and 2 are the bug hunt
 
 4. **Type hints where they remove real ambiguity.** Not on every parameter, since the repo is inconsistently typed. Required where a new or changed signature's meaning isn't obvious from the name and default (a `list` or an `np.ndarray`? an `int` step count or a `float` year fraction?). Check only signatures the diff touches.
 
-5. **Documentation present and useful.** Every module and public function or class has a docstring that follows `.claude/skills/write-docs/guides/code-docs.md`: a short summary, then typed `Args:`/`Returns:`/`Raises:`. Check above all that it says what a caller could get wrong: call order (`predict_payoff()` before `calculate_option_price()`), units, shapes, special return values, side effects. Comments explain why. A measured number cites a `.claude/BUGS.md` entry or a tracked doc, never the gitignored `notes/REMINDER.md`.
+5. **Documentation present and useful.** Every new or changed module and public function or class has a docstring that follows `.claude/skills/write-docs/guides/code-docs.md`: a short summary, then typed `Args:`/`Returns:`/`Raises:`. Check above all that it says what a caller could get wrong: call order (`predict_payoff()` before `calculate_option_price()`), units, shapes, special return values, side effects. Comments explain why. A measured number cites a `.claude/BUGS.md` entry or a tracked doc, never the gitignored `notes/REMINDER.md`.
 
 6. **No code smells.** Duplicated logic that should be a shared helper, weighed against the project's anti-overengineering stance (three similar simple lines beat a premature abstraction). Also: needless nesting, unexplained magic numbers (an established, explained constant is fine), bare or silent `except`, mutable default arguments, dead code, a function doing several separable things.
 
@@ -49,7 +49,7 @@ Read every changed file in full before starting. Points 1 and 2 are the bug hunt
 
 10. **Living docs agree with the code.** `.claude/PLAN.md` steps are ticked, a bug found has its `.claude/BUGS.md` entry, and README.md or `docs/` claims touched by the change still hold.
 
-11. **Commit attribution.** Attribution lives in the commit message, not in file headers. A commit follows `.claude/CLAUDE.md`'s Git rules and carries a `Co-Authored-By:` trailer when it had more than one contributor. With only a working-tree diff and no commit yet, mark this **CANNOT VERIFY** and say it should be checked at commit time.
+11. **Commit attribution.** Attribution lives in the commit message, not in file headers. A commit follows `.claude/CLAUDE.md`'s Git rules and always carries a `Co-Authored-By:` trailer, which the commit hook requires. With only a working-tree diff and no commit yet, mark this **CANNOT VERIFY** and say it should be checked at commit time.
 
 ### Consulting the advisor (deep mode)
 
@@ -64,7 +64,7 @@ If the advisor cannot be spawned, say so at the top of the report and continue a
 
 ## Quick checklist
 
-1. **Scope.** The diff is what the dispatcher says: docs, tests, or a small follow-up. A change to code logic beyond a follow-up fix is **ESCALATE**.
+1. **Scope.** The diff is what the dispatcher says: docs, tests, config, or a small follow-up. A change to code logic beyond a follow-up fix is **ESCALATE**.
 2. **Doc accuracy.** For each changed Markdown file, run `python .claude/skills/write-docs/scripts/check_doc_claims.py <file>` and report what it finds. Spot-check names, defaults and numbers in the changed lines against the code or `--help`.
 3. **Style.** Changed docs follow `.claude/skills/write-docs/guides/style.md` and the guide for their kind. The guides give defaults, so flag a departure only when the passage reads worse for it.
 4. **Tests.** Reported results cover the current diff (same rule as above). Changed or added tests assert real behaviour, are seeded and explain their tolerances.

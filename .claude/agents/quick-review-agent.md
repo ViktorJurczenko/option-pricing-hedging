@@ -1,6 +1,6 @@
 ---
 name: quick-review-agent
-description: Quick review of a docs-only or test-only change, or of a small follow-up fix after a deep review, in the review-changes skill's quick mode. Checks scope, doc accuracy (with the write-docs checker), style, reported tests and living docs, and escalates to a deep review instead of judging code logic. Reports OK/ISSUE per point plus a verdict, and refuses to approve anything it cannot verify.
+description: Quick review of a docs-only, test-only or config change, or of a small follow-up fix after a deep review, in the review-changes skill's quick mode. Checks scope, doc accuracy (with the write-docs checker), style, reported tests and living docs, and escalates to a deep review instead of judging code logic. Reports OK/ISSUE per point plus a verdict, and refuses to approve anything it cannot verify.
 tools: Read, Bash, Glob, Grep, Skill
 model: claude-haiku-5-5
 ---

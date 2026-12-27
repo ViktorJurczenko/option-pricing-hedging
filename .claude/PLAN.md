@@ -7,7 +7,7 @@ What is being worked on and what comes next. Finished workstreams move to `.clau
 - An entry has a **Goal** (the problem and the chosen approach, in a paragraph), then its steps. Each open step is `- [ ] Title` with an indented line or two on what it does and why. A finished step becomes `- [x] Title`, and its description is dropped.
 - A **Backlog** entry has a **Done so far** summary instead of ticked steps, then the **Next** steps.
 - When every step is done, replace the entry with a short summary in `.claude/PLAN_ARCHIVE.md` and remove its table row.
-- Every workstream also follows CLAUDE.md's done bar (tests, a `review-agent` pass, the living docs updated), so those steps are not repeated in each entry.
+- Every workstream also follows CLAUDE.md's done bar (tests, a review, the living docs updated), so those steps are not repeated in each entry.
 
 | Workstream | Status | Next step |
 |---|---|---|

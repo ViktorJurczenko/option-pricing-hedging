@@ -30,7 +30,7 @@ The pieces every pricer shares.
 | File | Role | Explained in |
 |---|---|---|
 | [gbm.py](../optionpricing/core/gbm.py) | `GBM`, risk-neutral price paths for one contract or many, time last | |
-| [base.py](../optionpricing/core/base.py) | `OptionPricing`, the base class of the stateful pricers | |
+| [base.py](../optionpricing/core/base.py) | `OptionPricing`, the base class of the pricers | |
 | [metrics.py](../optionpricing/core/metrics.py) | generic regression metrics, used by the legacy surrogate | |
 | [keep_awake.py](../optionpricing/core/keep_awake.py) | `keep_awake`, holds Windows and the display awake during a long run: every `main.py` command, the hedging bank generator and the surrogate's ablations | [B-032](../.claude/BUGS.md#b-032-overnight-ablation-run-suspended-by-modern-standby) |
 

@@ -7,18 +7,19 @@ Read `docs/architecture.md` (every file, command and test folder) and the module
 ## How to work here
 
 - **Work directly in the main checkout**, no worktrees.
+- **Read `python` as `.venv/Scripts/python.exe`** in this file, the docs, skills and agents. The `python` on the PATH may have no ruff or pytest ([B-053](BUGS.md#b-053)).
 - **Plan first.** Before a new feature or issue, add an entry to `.claude/PLAN.md`. Its header gives the format.
 - **Log every bug** found in `.claude/BUGS.md`. Its header gives the format.
-- **Living docs** are `.claude/PLAN.md`, `.claude/BUGS.md`, `README.md`, and `notes/REMINDER.md` for a design change. `notes/` is gitignored, so code and tracked docs never cite it.
+- **Living docs** are `.claude/PLAN.md`, `.claude/BUGS.md`, `README.md`, the pages under `docs/`, and `notes/REMINDER.md` for a design change. `notes/REMINDER.md` is gitignored, so new code and tracked docs never cite it.
 - **Done bar.** A change is done only when:
   1. new or changed behaviour has tests;
-  2. `python -m pytest tests/` is green;
+  2. for a code or test change, `python -m pytest tests/unit` is green, and so is `tests/integration` when CLI wiring or simulation behaviour changed;
   3. no living doc disagrees with the code;
   4. a reviewer has reviewed it and its verdict has been relayed to the user. Its suggestions are proposed, not applied, until the user says go.
 
 ## Git
 
-- Conventional Commits: `type(scope): description`, lowercase, imperative, subject <= 50 characters, body on why.
+- Conventional Commits: `type(scope): description`, lowercase, imperative, subject <= 50 characters, body on why. End with a `Co-Authored-By:` trailer, which the commit hook requires.
 - Types: feat, fix, refactor, perf, test, docs, style, chore. Scopes: pricing, surrogate, rl, hedging, cli, tests, docs, tooling.
 - Commit on `main`. Print the full message in the reply and wait for explicit confirmation before `git commit`. Push only when asked.
 
@@ -26,8 +27,8 @@ Read `docs/architecture.md` (every file, command and test folder) and the module
 
 - Use the `write-tests` skill for any test, and the `write-docs` skill for any doc, docstring, comment or log entry.
 - Reviews, one on every change before committing:
-  - `review-agent` (deep): any change to code logic under `optionpricing/` or `scripts/`.
-  - `quick-review-agent`: docs-only or test-only changes, and follow-ups to a deep review (tell it what was approved). If it answers NEEDS DEEP REVIEW, dispatch `review-agent`.
+  - `review-agent` (deep): any change to code logic in `optionpricing/`, `scripts/`, `main.py` or `.claude/hooks/`, or to the hook commands in `.claude/settings.json`.
+  - `quick-review-agent`: docs-only, test-only or config changes (the rest of `.claude/settings.json`, `pyproject.toml`, `requirements.txt`), and follow-ups to a deep review (tell it what was approved). If it answers NEEDS DEEP REVIEW, dispatch `review-agent`.
   - The user can override the choice. Give the reviewer a self-contained description (point it at `git diff`) and the test commands you ran on the final diff with their results, or say that no run is needed.
 - `test-agent`: only when the user asks for it.
 - Agents pin their model in their frontmatter. Never pass `model` when dispatching one.
@@ -42,5 +43,5 @@ Read `docs/architecture.md` (every file, command and test folder) and the module
 - Run modules from the project root with `python -m package.module`, never by file path.
 - Validate arguments eagerly with `ValueError`, never with silent fallbacks.
 - Paths (datasets, checkpoints) are CLI and constructor arguments with relative defaults.
-- Pricers are stateful: `predict_payoff()` before `calculate_option_price()`.
-- Every module and public function or class has a docstring: what and why, then `Args:`/`Returns:`/`Raises:`. Comments explain why, and a measured number cites a BUGS.md entry or a tracked doc.
+- `BinomialTree` and `LongstaffSchwartz` are stateful: `predict_payoff()` before `calculate_option_price()`.
+- Every new or changed module and public function or class has a docstring: what and why, then `Args:`/`Returns:`/`Raises:`. Comments explain why, and a measured number cites a BUGS.md entry or a tracked doc.
