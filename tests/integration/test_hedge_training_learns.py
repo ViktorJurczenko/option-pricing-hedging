@@ -10,7 +10,8 @@ import numpy as np
 import pytest
 
 from optionpricing.hedging.pnl import HedgeSettings
-from optionpricing.ml.hedging.hedge_training import MIN_HALF_WIDTH, HedgeTrainConfig, train_hedging_model
+from optionpricing.ml.hedging.hedge_config import HedgeTrainConfig
+from optionpricing.ml.hedging.hedge_training import MIN_HALF_WIDTH, train_hedging_model
 from optionpricing.pricing.european.black_scholes import black_scholes_delta, black_scholes_gamma, black_scholes_price
 from tests.helpers import write_hedge_bank, write_put_surrogate
 

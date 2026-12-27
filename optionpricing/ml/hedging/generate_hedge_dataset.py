@@ -3,8 +3,7 @@
 A bank holds simulated put contracts and their daily price paths (`simulate_scenarios`), and what follows from
 them alone:
 - the premium of each contract, the surrogate's price at `t_0`: the hedger sells the put at its own model's price;
-- the early-exercise boundary of each contract on every day (`daily_boundary`), and the day `τ` each holder
-  exercises (`exercise_days`, with the method chosen here);
+- the day `τ` each holder exercises (`exercise_days`, with the method chosen here);
 - the surrogate's delta and gamma on every hedge date of every path, the pricing model the hedger reads.
 
 Rebalancing frequency, costs, settlement, risk measure and network are chosen at train or test time, so one bank
@@ -48,8 +47,24 @@ DEFAULT_RANGES = {
     "rate_range": (0.02, 0.06),
     "moneyness_range": (0.9, 1.1),
 }
-# The arrays a block job returns. Per contract: boundary, premium. Per scenario: tau, delta, gamma.
-CHUNK_COLUMNS = ("boundary", "premium", "tau", "delta", "gamma")
+# The settings a bank stores beside its arrays, so a run is traced to them and banks can be compared.
+BANK_SETTINGS = (
+    "format",
+    "split",
+    "seed",
+    "n_contracts",
+    "paths_per_contract",
+    *DEFAULT_RANGES,
+    "strike",
+    "days_per_year",
+    "exercise",
+    "shift",
+    "tree_steps",
+    "surrogate_path",
+    "surrogate_sha256",
+)
+# The arrays a block job returns. Per contract: premium. Per scenario: tau, delta, gamma.
+CHUNK_COLUMNS = ("premium", "tau", "delta", "gamma")
 
 
 def file_sha256(path: str | Path) -> str:
@@ -107,17 +122,16 @@ def label_contracts(
         tree_steps: steps of the BBSR trees that give the boundary.
 
     Returns:
-        A dict with the `CHUNK_COLUMNS`: `boundary` (`daily_boundary`, in dollars) and `premium` (the surrogate's price
-        at `t_0`, in dollars) per contract, and `tau`, `delta` and `gamma` (`surrogate_greeks`) per scenario.
+        A dict with the `CHUNK_COLUMNS`: `premium` (the surrogate's price at `t_0`, in dollars) per contract, and
+        `tau`, `delta` and `gamma` (`surrogate_greeks`) per scenario.
     """
-    # `tree` and `late` read the boundary. It is stored for every method, as the optional boundary input.
-    boundary = daily_boundary(bank, nb_steps=tree_steps)
-    tau = exercise_days(bank, method, boundary=boundary if method in ("tree", "late") else None, shift=shift)
+    boundary = daily_boundary(bank, nb_steps=tree_steps) if method in ("tree", "late") else None
+    tau = exercise_days(bank, method, boundary=boundary, shift=shift)
     # The hedger prices with the surrogate, so it also sells at the surrogate's price. A pricing error then shows
     # in the P&L, as it would for a desk quoting from its model.
     premium = surrogate.price(bank.moneyness, bank.maturity, bank.risk_free_rate, bank.sigma).price * bank.strike
     delta, gamma = surrogate_greeks(surrogate, bank, tau)
-    return {"boundary": boundary, "premium": premium, "tau": tau, "delta": delta, "gamma": gamma}
+    return {"premium": premium, "tau": tau, "delta": delta, "gamma": gamma}
 
 
 def generate_chunk(
@@ -174,10 +188,11 @@ def load_hedge_chunks(chunk_dir: Path, n_chunks: int) -> dict[str, np.ndarray]:
     return {col: np.concatenate([p[col] for p in parts]) for col in CHUNK_COLUMNS}
 
 
-def main(argv=None):
+def build_parser() -> argparse.ArgumentParser:
+    """The generator's flags, with their defaults."""
     parser = argparse.ArgumentParser(
-        description="Bank of hedging scenarios for Deep Hedging: paths, contracts, premiums, surrogate Greeks, "
-        "the exercise boundary and the exercise days"
+        description="Bank of hedging scenarios for Deep Hedging: paths, contracts, premiums, surrogate Greeks "
+        "and exercise days"
     )
     parser.add_argument(
         "--split",
@@ -244,27 +259,36 @@ def main(argv=None):
     )
     parser.add_argument("--nb_jobs", default=6, type=int, help="CPU cores used; each job labels one block.")
     parser.add_argument("--output_dir", default="artifacts/data", type=str, help="Directory to write the bank to.")
-    args = parser.parse_args(argv)
+    return parser
 
-    # Everything that can be refused is checked before the chunk directory's config is written, or the corrected
-    # re-run would be refused as "other settings".
+
+def check_args(args: argparse.Namespace) -> None:
+    """Refuse bad flags before the chunk directory's config is written, or the corrected re-run would be refused as
+    "other settings".
+
+    Raises:
+        ValueError: for an invalid `--chunk_size`, `--tree_steps`, `--exercise` with `--shift`, or a `--surrogate`
+            that is not a `PutSurrogate` checkpoint.
+        FileNotFoundError: if `--surrogate` names no file.
+    """
     if args.chunk_size < 1:
         raise ValueError(f"--chunk_size must be >= 1, got {args.chunk_size}")
     if args.tree_steps < 2 or args.tree_steps % 2:
         raise ValueError(f"--tree_steps must be an even number >= 2 (BBSR halves the tree), got {args.tree_steps}")
     check_method(args.exercise, args.shift)
     PutSurrogate.load(args.surrogate)  # fails now on a missing or foreign checkpoint
-    seed = SPLIT_SEEDS[args.split] if args.seed is None else args.seed
-    ranges = {name: tuple(getattr(args, name)) for name in DEFAULT_RANGES}
-    start_time = time.time()
-    bank = simulate_scenarios(args.n_contracts, args.paths_per_contract, seed, strike=args.strike, **ranges)
 
-    settings = {
+
+def bank_settings(args: argparse.Namespace) -> dict:
+    """The `BANK_SETTINGS` of the parsed flags, with the split's seed where `--seed` is not given."""
+    return {
         "format": FORMAT,
         "split": args.split,
-        "seed": seed,
+        "seed": SPLIT_SEEDS[args.split] if args.seed is None else args.seed,
         "n_contracts": args.n_contracts,
         "paths_per_contract": args.paths_per_contract,
+        # lists, not tuples: the stored config comes back from JSON with lists
+        **{name: list(getattr(args, name)) for name in DEFAULT_RANGES},
         "strike": float(args.strike),
         "days_per_year": DAYS_PER_YEAR,
         "exercise": args.exercise,
@@ -274,12 +298,43 @@ def main(argv=None):
         "surrogate_path": args.surrogate,
         "surrogate_sha256": file_sha256(args.surrogate),
     }
-    # lists, not tuples: the stored config comes back from JSON with lists
-    ranges = {k: list(v) for k, v in ranges.items()}
+
+
+def save_bank(path: Path, bank: ScenarioBank, labels: dict[str, np.ndarray], settings: dict) -> None:
+    """Write a bank file, as `HedgeDataset` reads it: the scenarios, their `label_contracts` arrays, the settings.
+
+    The (scenario, day) arrays are most of the file, so they are stored in float32: a cent in $100 is 1e-4, far above
+    its 6e-8 relative precision.
+    """
+    np.savez(
+        path,
+        spot=bank.spot.astype(np.float32),
+        delta=labels["delta"].astype(np.float32),
+        gamma=labels["gamma"].astype(np.float32),
+        tau=labels["tau"].astype(np.int32),
+        contract=bank.contract.astype(np.int32),
+        days=bank.days.astype(np.int32),
+        sigma=bank.sigma,
+        risk_free_rate=bank.risk_free_rate,
+        moneyness=bank.moneyness,
+        premium=labels["premium"],
+        **settings,
+    )
+
+
+def main(argv=None):
+    """Generate one bank from the command line: simulate its scenarios, label them in resumable blocks, save it."""
+    args = build_parser().parse_args(argv)
+    check_args(args)
+    start_time = time.time()
+    settings = bank_settings(args)
+    ranges = {name: tuple(settings[name]) for name in DEFAULT_RANGES}
+    bank = simulate_scenarios(args.n_contracts, args.paths_per_contract, settings["seed"], strike=args.strike, **ranges)
+
     output_dir = Path(args.output_dir)
     chunk_dir = output_dir / f"hedge_chunks_{args.split}"
     # JSON has no NaN in its standard, so the config stores the shift as given
-    prepare_chunk_dir(chunk_dir, {**settings, "shift": args.shift, "chunk_size": args.chunk_size, **ranges})
+    prepare_chunk_dir(chunk_dir, {**settings, "shift": args.shift, "chunk_size": args.chunk_size})
 
     # held while the blocks are labelled, the long part: on this PC the screen turning off suspends the run
     with keep_awake():
@@ -289,24 +344,7 @@ def main(argv=None):
     labels = load_hedge_chunks(chunk_dir, n_chunks_for(args.n_contracts, args.chunk_size))
 
     path = output_dir / f"hedge_{args.split}.npz"
-    # float32 for the (scenario, day) arrays, which are most of the file: a cent in $100 is 1e-4, far above
-    # float32's 6e-8 relative precision
-    np.savez(
-        path,
-        spot=bank.spot.astype(np.float32),
-        delta=labels["delta"].astype(np.float32),
-        gamma=labels["gamma"].astype(np.float32),
-        boundary=labels["boundary"].astype(np.float32),
-        tau=labels["tau"].astype(np.int32),
-        contract=bank.contract.astype(np.int32),
-        days=bank.days.astype(np.int32),
-        sigma=bank.sigma,
-        risk_free_rate=bank.risk_free_rate,
-        moneyness=bank.moneyness,
-        premium=labels["premium"],
-        **settings,
-        **ranges,
-    )
+    save_bank(path, bank, labels, settings)
     shutil.rmtree(chunk_dir)
     tau, expiry = labels["tau"], bank.days[bank.contract]
     print(

@@ -12,15 +12,19 @@ import time
 from dataclasses import asdict
 from pathlib import Path
 
-from optionpricing.ml.hedging.hedge_model import ACTIVATIONS
-from optionpricing.ml.hedging.hedge_training import HedgeTrainConfig, train_hedging_model
-from scripts.hedge_flags import add_settings_arguments, describe_score, describe_settings, resolve_settings
-
-# Where train-hedge saves the network and test-hedge loads it.
-CHECKPOINT_PATH = "artifacts/checkpoints/hedge_network.pth"
-TRAIN_PATH, VALID_PATH = "artifacts/data/hedge_train.npz", "artifacts/data/hedge_val.npz"
-# How a missing bank is made, for the error message.
-GENERATE = "python -m optionpricing.ml.hedging.generate_hedge_dataset --split {split}"
+from optionpricing.ml.hedging.hedge_config import HedgeTrainConfig
+from optionpricing.ml.hedging.hedge_training import train_hedging_model
+from optionpricing.ml.surrogate.tree.tree_model import ACTIVATIONS
+from scripts.hedge_flags import (
+    CHECKPOINT_PATH,
+    TRAIN_PATH,
+    VALID_PATH,
+    add_settings_arguments,
+    check_banks,
+    describe_score,
+    describe_settings,
+    resolve_settings,
+)
 
 
 def half_width(text: str) -> float | str:
@@ -112,20 +116,6 @@ def train_config(args) -> HedgeTrainConfig:
         "lr",
     )
     return HedgeTrainConfig(**{name: getattr(args, name) for name in names}, hedging=hedging, risk=risk, seed=args.seed)
-
-
-def check_banks(paths: dict[str, tuple[str, str]]) -> None:
-    """Refuse a bank flag that names no file, with the command that generates the bank.
-
-    Args:
-        paths: `{flag: (path, split)}`.
-
-    Raises:
-        FileNotFoundError: naming the flag, the path and the generator command.
-    """
-    for flag, (path, split) in paths.items():
-        if not Path(path).is_file():
-            raise FileNotFoundError(f"{flag}: no file at {path} (generate it with `{GENERATE.format(split=split)}`).")
 
 
 def run(args):

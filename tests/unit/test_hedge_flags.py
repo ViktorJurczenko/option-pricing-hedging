@@ -56,7 +56,7 @@ def test_every_field_has_a_flag_that_reaches_it():
 @pytest.mark.parametrize(
     ("argv", "match"),
     [
-        (("--fixed", "1"), "kappa is needed"),
+        (("--kappa", "0"), "kappa must be positive"),
         (("--alpha", "1"), "alpha"),
         (("--rebalance_every", "0"), "rebalance_every"),
     ],

@@ -12,21 +12,21 @@ from pathlib import Path
 
 from optionpricing.hedging.baselines import BAND_TARGETS
 from optionpricing.hedging.risk import RiskMeasure
-from optionpricing.ml.hedging.hedge_evaluation import (
-    BAND,
-    BAND_WIDTHS,
-    RISK_AVERSIONS,
-    WHALLEY_WILMOTT,
-    EvalConfig,
-    EvalReport,
-    evaluate_hedgers,
-)
+from optionpricing.ml.hedging.hedge_baselines import BAND_WIDTHS, RISK_AVERSIONS
+from optionpricing.ml.hedging.hedge_config import BATCH_SIZE, HedgeTrainConfig
+from optionpricing.ml.hedging.hedge_evaluation import BAND, WHALLEY_WILMOTT, EvalConfig, EvalReport, evaluate_hedgers
 from optionpricing.ml.hedging.hedge_model import BandNetwork
-from optionpricing.ml.hedging.hedge_training import BATCH_SIZE, HedgeTrainConfig
-from scripts.hedge_flags import add_settings_arguments, describe_measure, describe_settings, resolve_settings
-from scripts.train_hedge import CHECKPOINT_PATH, VALID_PATH, check_banks
+from scripts.hedge_flags import (
+    CHECKPOINT_PATH,
+    TEST_PATH,
+    VALID_PATH,
+    add_settings_arguments,
+    check_banks,
+    describe_measure,
+    describe_settings,
+    resolve_settings,
+)
 
-TEST_PATH = "artifacts/data/hedge_test.npz"
 # The tuned parameter of each band, with its unit and its flag, for the report.
 TUNED = {BAND: ("half-width", "shares", "--band_widths"), WHALLEY_WILMOTT: ("risk aversion", "1/$", "--risk_aversions")}
 

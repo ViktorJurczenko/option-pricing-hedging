@@ -1,16 +1,15 @@
 """Tests for optionpricing.ml.hedging.hedge_evaluation: the network and the baselines scored on one test bank."""
 
-import io
 import math
 
-import numpy as np
 import pytest
 import torch
-from tqdm import tqdm
 
 from optionpricing.hedging.baselines import band_hedge, delta_hedge, no_hedge, whalley_wilmott
 from optionpricing.hedging.pnl import HedgeOutcome, HedgeSettings
 from optionpricing.hedging.risk import RiskMeasure, cvar, entropic, variance
+from optionpricing.ml.hedging.hedge_baselines import baseline_hedger, tune_baseline
+from optionpricing.ml.hedging.hedge_config import HedgeTrainConfig
 from optionpricing.ml.hedging.hedge_dataset import HedgeDataset, hedge_bank
 from optionpricing.ml.hedging.hedge_evaluation import (
     BAND,
@@ -19,13 +18,11 @@ from optionpricing.ml.hedging.hedge_evaluation import (
     NO_HEDGE,
     WHALLEY_WILMOTT,
     EvalConfig,
-    baseline_hedger,
     evaluate_hedgers,
     summarize,
-    tune_baseline,
 )
 from optionpricing.ml.hedging.hedge_model import BandNetwork, network_hedger
-from optionpricing.ml.hedging.hedge_training import HedgeTrainConfig, train_hedging_model
+from optionpricing.ml.hedging.hedge_training import train_hedging_model
 from tests.helpers import write_hedge_bank, write_put_surrogate
 
 # Small grids keep a full evaluation to a dozen passes over 8-scenario banks.
@@ -111,25 +108,6 @@ def test_summarize_reports_the_risk_measures_of_risk_py():
     assert metrics["mean_trades"] == pytest.approx(2.0)
 
 
-# tune_baseline
-
-
-@pytest.mark.parametrize("objective", ["cvar", "variance"])
-def test_tune_baseline_picks_the_width_that_scores_best_on_validation(banks, objective):
-    valid = bank(banks["val"])
-    cfg = config(proportional=0.01, objective=objective)
-    bar = tqdm(total=len(cfg.band_widths), file=io.StringIO())  # a disabled bar would not count
-    best, scores = tune_baseline(band_hedge, cfg.band_widths, valid, cfg, bar)
-    # The reference scores each width directly: CVaR on the P&L scale, the variance negated (higher is better).
-    expected = []
-    for width in cfg.band_widths:
-        pnl = book(band_hedge(width), valid, cfg).pnl
-        expected.append(float(cvar(pnl, 0.95)) if objective == "cvar" else -float(variance(pnl)))
-    assert scores == pytest.approx(expected)
-    assert best == cfg.band_widths[int(np.argmax(expected))]
-    assert bar.n == len(cfg.band_widths)
-
-
 # evaluate_hedgers
 
 
@@ -155,7 +133,7 @@ def test_evaluate_hedgers_scores_every_baseline_on_the_test_bank(banks):
 def test_the_bands_are_tuned_on_validation_not_on_test(banks):
     cfg = config(proportional=0.01)
     report = evaluate_hedgers(banks["test"], banks["val"], config=cfg)
-    expected, scores = tune_baseline(band_hedge, cfg.band_widths, bank(banks["val"]), cfg)
+    expected, scores = tune_baseline(band_hedge, cfg.band_widths, bank(banks["val"]), cfg.hedging, cfg.risk, 4)
     assert report.tuned[BAND] == {"best": expected, "grid": list(cfg.band_widths), "scores": scores}
     assert report.tuned[WHALLEY_WILMOTT]["grid"] == list(cfg.risk_aversions)
 

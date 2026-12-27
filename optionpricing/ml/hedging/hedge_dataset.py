@@ -12,10 +12,8 @@ Training and testing hedge a bank the same way: a `Hedger` (a policy and the fea
 `hedge_pnl` on a batch of scenarios (`hedge_batch`), or on the whole bank in batches (`hedge_bank`).
 """
 
-import math
 import os
 from collections.abc import Callable
-from dataclasses import asdict
 from typing import NamedTuple
 
 import numpy as np
@@ -23,7 +21,7 @@ import torch
 from torch.utils.data import Dataset
 
 from optionpricing.hedging.pnl import HedgeOutcome, HedgeSettings, Policy, hedge_pnl
-from optionpricing.ml.hedging.generate_hedge_dataset import DEFAULT_RANGES, FORMAT
+from optionpricing.ml.hedging.generate_hedge_dataset import BANK_SETTINGS, DEFAULT_RANGES, FORMAT
 
 # The settings two banks used together must share. Everything that changes what a path means is here: the
 # contract family, the holder, the trees, the surrogate and the units of time and money.
@@ -38,7 +36,7 @@ SHARED_SETTINGS = (
 )
 # The arrays of a bank file, per scenario and day, per contract, and per scenario.
 DAILY_ARRAYS = ("spot", "delta", "gamma")
-CONTRACT_ARRAYS = ("boundary", "days", "sigma", "risk_free_rate", "moneyness", "premium")
+CONTRACT_ARRAYS = ("days", "sigma", "risk_free_rate", "moneyness", "premium")
 SCENARIO_ARRAYS = ("tau", "contract")
 
 
@@ -75,11 +73,9 @@ class HedgeDataset(Dataset):
 
     Indexing with an int gives one scenario and with an index tensor or list a batch, so a training loop can draw
     batches by indexing directly. An item is a dict of tensors, one row per scenario:
-    - `spot` (dollars), `delta` (shares), `gamma` (shares per dollar), `boundary` (dollars) and `time_left`
-      (years to expiry), each of shape `(n_days,)` with `n_days = max(days) + 1`. `time_left` is NaN past
-      expiry, like `spot`.
+    - `spot` (dollars), `delta` (shares), `gamma` (shares per dollar) and `time_left` (years to expiry), each of
+      shape `(n_days,)` with `n_days = max(days) + 1`. `time_left` is NaN past expiry, like `spot`.
     - `tau` (the exercise day, int64), `premium` (dollars), `sigma` and `rate`, scalars.
-    `boundary` is stored per contract and spread to the contract's scenarios here.
 
     Args:
         path: a file written by `generate_hedge_dataset`.
@@ -101,9 +97,8 @@ class HedgeDataset(Dataset):
             if "format" not in data.files or str(data["format"]) != FORMAT:
                 raise ValueError(f"'{path}' is not a hedge bank (generate_hedge_dataset, format '{FORMAT}')")
             arrays = {k: data[k] for k in (*DAILY_ARRAYS, *CONTRACT_ARRAYS, *SCENARIO_ARRAYS)}
-            names = set(data.files) - set(arrays)
             # 0-d arrays become Python scalars and strings, ranges become tuples
-            self.settings = {k: data[k].item() if data[k].ndim == 0 else tuple(data[k].tolist()) for k in sorted(names)}
+            self.settings = {k: data[k].item() if data[k].ndim == 0 else tuple(data[k].tolist()) for k in BANK_SETTINGS}
         if reference is not None:
             check_compatible(reference, self.settings)
         self.strike = float(self.settings["strike"])
@@ -111,18 +106,11 @@ class HedgeDataset(Dataset):
         self.contract = torch.as_tensor(arrays["contract"], dtype=torch.int64)
         self.tau = torch.as_tensor(arrays["tau"], dtype=torch.int64)
         self.spot, self.delta, self.gamma = (torch.as_tensor(arrays[k], dtype=dtype) for k in DAILY_ARRAYS)
-        self.boundary = torch.as_tensor(arrays["boundary"], dtype=dtype)
         self.days = torch.as_tensor(arrays["days"], dtype=torch.int64)
         self.sigma, self.rate, self.moneyness, self.premium = (
             torch.as_tensor(arrays[k], dtype=dtype) for k in ("sigma", "risk_free_rate", "moneyness", "premium")
         )
         self._day = torch.arange(self.spot.shape[1])
-
-    @property
-    def shift(self) -> float | None:
-        """The late holder's shift, or None for every other holder (stored as NaN)."""
-        shift = self.settings["shift"]
-        return None if math.isnan(shift) else shift
 
     def __len__(self) -> int:
         return len(self.tau)
@@ -135,7 +123,6 @@ class HedgeDataset(Dataset):
             "spot": self.spot[idx],
             "delta": self.delta[idx],
             "gamma": self.gamma[idx],
-            "boundary": self.boundary[contract],
             "time_left": time_left,
             "tau": self.tau[idx],
             "premium": self.premium[contract],
@@ -154,7 +141,7 @@ class Hedger(NamedTuple):
     Attributes:
         policy: a `pnl.Policy`, `policy(inputs, position) -> position`.
         features: builds the policy's `inputs` from a batch of the bank. The network's are `hedge_inputs`
-            (`network_hedger` in `hedge_model.py`), the baselines' `bank_baseline_inputs` in `hedge_evaluation.py`.
+            (`network_hedger` in `hedge_model.py`), the baselines' `bank_baseline_inputs` in `hedge_baselines.py`.
     """
 
     policy: Policy
@@ -184,7 +171,7 @@ def hedge_batch(hedger: Hedger, dataset: HedgeDataset, idx, settings: HedgeSetti
         batch["premium"],
         dataset.strike,
         batch["rate"],
-        **asdict(settings),
+        settings,
     )
 
 

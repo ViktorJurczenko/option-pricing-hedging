@@ -6,9 +6,9 @@ holder chooses is a setting of the dataset, so suboptimal holders are a test sce
   `S*` of the binomial tree.
 - `late`: a holder who waits too long. It uses the tree's boundary shifted down by a fraction `shift`, so it
   exercises later than optimal, or not at all.
-- `lsm`: the Longstaff-Schwartz rule, fitted on each contract's own paths, as the legacy hedger did. The rule is
-  fitted on the paths it is then applied to, so it sees their future: it is kept to compare with the legacy
-  results, not as a realistic holder.
+- `lsm`: a holder who follows the Longstaff-Schwartz rule, fitted on each contract's own paths. The rule is fitted
+  on the paths it is then applied to, so it sees their future. Give it many paths per contract: with one, the
+  regression fits that path exactly, and the holder exercises with perfect hindsight.
 - `never`: never exercises early.
 
 The holder checks once a day, on the bank's daily grid. A put not exercised before expiry gets `τ` = its days to
@@ -146,9 +146,8 @@ def _first_day_at_or_below(spot: np.ndarray, threshold: np.ndarray, expiry: np.n
 def _lsm_exercise_days(bank: ScenarioBank) -> np.ndarray:
     """Exercise days of the plain Longstaff-Schwartz rule, fitted on each contract's own paths up to its expiry.
 
-    The defaults of `LongstaffSchwartz` are kept (cubic `simple` basis, no control variate), as the legacy
-    hedger used. With few paths per contract the regression has little to fit, so the rule is poor: it
-    reproduces the legacy setup, it is not a good holder.
+    The defaults of `LongstaffSchwartz` are kept (cubic `simple` basis, no control variate). With few paths per
+    contract the regression fits their future payoffs closely, so the holder exercises with hindsight.
     """
     tau = np.empty(len(bank.contract), dtype=int)
     for i, contract_days in enumerate(bank.days):

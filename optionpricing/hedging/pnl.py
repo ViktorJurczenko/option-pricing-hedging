@@ -10,8 +10,7 @@ where `δ_j` is the position chosen at hedge date `t_j` (it earns from `t_j` on)
 `δ_j - δ_{j-1}` (with `δ_{-1} = 0`), and `Z_τ` the settlement cost (payoff plus closing trade, `settlement.py`).
 The last position earns until `τ`, so on a grid coarser than daily the last interval is cut short at `τ`.
 
-Training, evaluation and every baseline call `hedge_pnl`, so the accounting exists once. The legacy env booked
-it twice and both copies shared the bugs (.claude/BUGS.md, B-037 and B-038).
+Training, evaluation and every baseline call `hedge_pnl`, so the accounting exists once.
 
 A policy is any callable `policy(inputs, position) -> new_position`. `inputs` is the
 `(nb_scenarios, nb_features)` slice of the caller's features at the hedge date, and `position` the
@@ -26,7 +25,7 @@ from dataclasses import dataclass
 
 import torch
 
-from optionpricing.hedging.costs import transaction_cost
+from optionpricing.hedging.costs import KAPPA, transaction_cost
 from optionpricing.hedging.settlement import cash_settlement, physical_settlement
 from optionpricing.hedging.simulator import DAYS_PER_YEAR
 from optionpricing.hedging.trades import Trade
@@ -36,12 +35,49 @@ SETTLEMENTS = {"cash": cash_settlement, "physical": physical_settlement}
 Policy = Callable[[torch.Tensor, torch.Tensor], torch.Tensor | Trade]
 
 
-def _check_rebalance_every(rebalance_every) -> int:
-    """Return `rebalance_every` as an int, or raise ValueError unless it is an integer >= 1."""
-    # bool is an Integral too, but True as a number of days is a mistake
-    if isinstance(rebalance_every, bool) or not isinstance(rebalance_every, numbers.Integral) or rebalance_every < 1:
-        raise ValueError(f"rebalance_every must be an integer >= 1, got {rebalance_every!r}")
-    return int(rebalance_every)
+@dataclass(frozen=True)
+class HedgeSettings:
+    """How a hedge is booked: when it is rebalanced, how the put is settled and what trades cost.
+
+    Training and testing each hold one, so a policy can be tested at other settings than it was trained at, as
+    `dataclasses.replace(settings, proportional=0.001)`.
+
+    Attributes:
+        rebalance_every (int): days between hedge dates, >= 1 (a numpy integer works too). 1 is daily.
+        settlement (str): `"cash"` or `"physical"`, see `settlement.py`.
+        proportional (float): cost rate on the dollars traded, >= 0.
+        fixed (float): fee per trade, in dollars, >= 0.
+        kappa (float | None): width in shares of the fee's straight-through gradient, > 0 (`costs.py`). It changes
+            no P&L, only the gradient, and only where no gate carries it: for the band network, the closing trade.
+            None is accepted without a fee, where it has no effect.
+
+    Raises:
+        ValueError: for an unknown settlement, `rebalance_every` not an integer >= 1, a negative or non-finite
+            cost, an invalid `kappa`, or `fixed > 0` with `kappa` None.
+    """
+
+    rebalance_every: int = 1  # daily, the project's default (docs/results/hedging-training.md, "The defaults")
+    settlement: str = "cash"
+    proportional: float = 0.0
+    fixed: float = 0.0
+    kappa: float | None = KAPPA
+
+    def __post_init__(self):
+        if self.settlement not in SETTLEMENTS:
+            raise ValueError(f"settlement must be one of {tuple(SETTLEMENTS)}, got {self.settlement!r}")
+        days = self.rebalance_every
+        # bool is an Integral too, but True as a number of days is a mistake
+        if isinstance(days, bool) or not isinstance(days, numbers.Integral) or days < 1:
+            raise ValueError(f"rebalance_every must be an integer >= 1, got {days!r}")
+        # transaction_cost checks the rates and kappa; a zero trade exercises the checks without a gradient
+        transaction_cost(0.0, 1.0, *self.costs)
+        if self.fixed > 0 and self.kappa is None:
+            raise ValueError("kappa is needed when fixed > 0: it shapes the fee's gradient")
+
+    @property
+    def costs(self) -> tuple[float, float, float | None]:
+        """`(proportional, fixed, kappa)`, the cost arguments of `transaction_cost` and the settlements, in order."""
+        return self.proportional, self.fixed, self.kappa
 
 
 @dataclass(frozen=True)
@@ -72,49 +108,71 @@ class HedgeOutcome:
         return (held.diff(dim=1) != 0).sum(dim=1)
 
 
-@dataclass(frozen=True)
-class HedgeSettings:
-    """How a hedge is booked: the settings of `hedge_pnl` other than the policy and the scenarios.
-
-    Training and testing each hold one, so a policy can be tested at other settings than it was trained at, as
-    `dataclasses.replace(settings, proportional=0.001)`. The field names are `hedge_pnl`'s keyword names, so
-    `hedge_pnl(..., **dataclasses.asdict(settings))` books a hedge with them.
-
-    Attributes:
-        rebalance_every: days between hedge dates, an integer >= 1 (a numpy integer works too). 1 is daily.
-        settlement: `"cash"` or `"physical"`, see `settlement.py`.
-        proportional: cost rate on the dollars traded, >= 0.
-        fixed: fee per trade, in dollars, >= 0.
-        kappa: width of the fee's straight-through gradient, > 0. Required when `fixed > 0`. It shapes the
-            gradient only, so it changes no P&L.
-
-    Raises:
-        ValueError: for an unknown settlement, `rebalance_every` not an integer >= 1, a negative or non-finite
-            cost, an invalid `kappa`, or `fixed > 0` without `kappa`.
-    """
-
-    rebalance_every: int = 1  # daily, the project's default (docs/results/hedging-training.md, "The defaults")
-    settlement: str = "cash"
-    proportional: float = 0.0
-    fixed: float = 0.0
-    kappa: float | None = None
-
-    def __post_init__(self):
-        if self.settlement not in SETTLEMENTS:
-            raise ValueError(f"settlement must be one of {tuple(SETTLEMENTS)}, got {self.settlement!r}")
-        _check_rebalance_every(self.rebalance_every)
-        # transaction_cost checks the rates and kappa; a zero trade exercises the checks without a gradient
-        transaction_cost(0.0, 1.0, self.proportional, self.fixed, self.kappa)
-        if self.fixed > 0 and self.kappa is None:
-            raise ValueError("kappa is needed when fixed > 0: it shapes the fee's gradient")
-
-
 def _as_float(x, dtype=None) -> torch.Tensor:
     """Return `x` as a floating tensor (float64 unless a dtype is given), keeping a tensor's graph."""
     x = x if isinstance(x, torch.Tensor) else torch.as_tensor(x, dtype=dtype or torch.float64)
     if not x.is_floating_point():
         x = x.to(dtype or torch.float64)
     return x if dtype is None else x.to(dtype)
+
+
+def _check_scenarios(inputs, spot, tau, premium, strike, rate) -> tuple[torch.Tensor, ...]:
+    """The scenarios of `hedge_pnl` as tensors of `spot`'s dtype, scalars spread to one value per scenario, or
+    ValueError where a shape or `tau` is wrong. Same order as the arguments."""
+    spot = _as_float(spot)
+    if spot.ndim != 2 or spot.shape[0] == 0:
+        raise ValueError(f"spot must have shape (nb_scenarios, n_days) with nb_scenarios >= 1, got {tuple(spot.shape)}")
+    nb_scenarios, n_days = spot.shape
+    inputs = _as_float(inputs, spot.dtype)
+    if inputs.ndim != 3 or inputs.shape[0] != nb_scenarios or inputs.shape[2] != n_days:
+        raise ValueError(
+            f"inputs must have shape ({nb_scenarios}, nb_features, {n_days}) to match spot, got {tuple(inputs.shape)}"
+        )
+    tau = torch.as_tensor(tau, device=spot.device)
+    if tau.is_floating_point() or tau.shape != (nb_scenarios,):
+        raise ValueError(f"tau must be an int tensor of shape ({nb_scenarios},), got {tau.dtype} {tuple(tau.shape)}")
+    if not torch.all((tau >= 0) & (tau < n_days)):
+        raise ValueError(f"tau must be in [0, {n_days - 1}], the days of spot")
+    per_scenario = []
+    for name, value in (("premium", premium), ("strike", strike), ("rate", rate)):
+        value = torch.as_tensor(value, dtype=spot.dtype, device=spot.device)
+        if value.shape not in ((), (nb_scenarios,)):
+            raise ValueError(f"{name} must be a scalar or of shape ({nb_scenarios},), got {tuple(value.shape)}")
+        per_scenario.append(value.expand(nb_scenarios))
+    return inputs, spot, tau.long(), *per_scenario
+
+
+def _rebalance(
+    policy: Policy,
+    inputs: torch.Tensor,
+    position: torch.Tensor,
+    alive: torch.Tensor,
+    spot: torch.Tensor,
+    settings: HedgeSettings,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """One hedge date: ask the policy for its position and price the trade, for the scenarios still `alive`.
+
+    An ended scenario keeps its position and pays nothing. Its features are zeros for the policy, since past expiry
+    they are NaN, and a NaN fed to the network makes its gradients NaN even where the output is discarded.
+
+    Returns:
+        `(new position, undiscounted cost)`, each of shape `(nb_scenarios,)`.
+    """
+    zero = torch.zeros((), dtype=position.dtype, device=position.device)
+    proposed = policy(torch.where(alive[:, None], inputs, zero), position)
+    trade = proposed if isinstance(proposed, Trade) else None
+    if trade is not None:
+        proposed = trade.position
+    if not isinstance(proposed, torch.Tensor) or proposed.shape != position.shape:
+        got = tuple(proposed.shape) if isinstance(proposed, torch.Tensor) else type(proposed).__name__
+        raise ValueError(f"policy must return a tensor of shape ({len(position)},), got {got}")
+    new = torch.where(alive, proposed.to(position.dtype), position)
+    if trade is None:
+        return new, transaction_cost(new - position, spot, *settings.costs)
+    if trade.planned.shape != position.shape or trade.indicator.shape != position.shape:
+        raise ValueError(f"a Trade's fields must all have shape ({len(position)},)")
+    made = torch.where(alive, trade.indicator.to(position.dtype), zero)
+    return new, transaction_cost(trade.planned.to(position.dtype), spot, *settings.costs, made)
 
 
 def hedge_pnl(
@@ -125,121 +183,69 @@ def hedge_pnl(
     premium,
     strike,
     rate,
-    rebalance_every: int = 1,
-    settlement: str = "cash",
-    proportional: float = 0.0,
-    fixed: float = 0.0,
-    kappa: float | None = None,
+    settings: HedgeSettings = HedgeSettings(),  # noqa: B008 (frozen dataclass, immutable)
 ) -> HedgeOutcome:
     """Hedge a batch of short puts with `policy` and book each scenario's terminal P&L, discounted to `t_0`.
 
     Days are on the scenario bank's daily grid (day `d` is `d / DAYS_PER_YEAR` years). The hedge dates are days
-    `0, m, 2m, ...` before `τ`, with `m = rebalance_every`. The policy is called once per hedge date on every
-    scenario, in order, so a position can depend on the one before it. A scenario whose `τ` has passed keeps its
-    position and trades nothing, and its features there are replaced by zeros before the policy sees them: past
-    expiry, prices and features are NaN, and a NaN fed to the network would turn its gradients into NaN even
-    where the output is discarded. A NaN at or before `τ` is not replaced and makes the P&L NaN.
+    `0, m, 2m, ...` before `τ`, with `m = settings.rebalance_every`. The policy is called once per hedge date on
+    every scenario, in order, so a position can depend on the one before it. A scenario whose `τ` has passed keeps
+    its position and trades nothing. A NaN at or before `τ` makes the P&L NaN, a later one is never read.
 
     Args:
-        policy: `policy(inputs, position) -> position`, see the module docstring. It must return a tensor of
-            shape `(nb_scenarios,)`, or a `Trade` of such tensors. For a `Trade`, each trade's cost is
-            `transaction_cost` with the trade's indicator, so its gradient comes from the gate. The P&L is the
-            same either way.
+        policy (Policy): `policy(inputs, position) -> position`, see the module docstring. It returns a tensor of
+            shape `(nb_scenarios,)`, or a `Trade` of such tensors, whose indicator then gives the cost's gradient.
+            The P&L is the same either way.
         inputs: the policy's features, shape `(nb_scenarios, nb_features, n_days)`, time last as `spot`. Built
             by the caller.
         spot: share prices, shape `(nb_scenarios, n_days)`, positive up to each scenario's `τ`. Later days may
             be NaN.
         tau: exercise or expiry day of each scenario, ints in `[0, n_days - 1]`, shape `(nb_scenarios,)`. At
             `τ = 0` the put is settled at once, with no hedge.
-        premium: price received for each put at `t_0`, shape `(nb_scenarios,)` or a scalar.
+        premium: price received for each put at `t_0`, in dollars, shape `(nb_scenarios,)` or a scalar.
         strike: strike, a scalar or shape `(nb_scenarios,)`, > 0.
         rate: risk-free rate of each scenario, a scalar or shape `(nb_scenarios,)`.
-        rebalance_every: days between hedge dates, an integer >= 1 (a numpy integer works too). 1 is daily.
-        settlement: `"cash"` or `"physical"`, see `settlement.py`.
-        proportional, fixed, kappa: the cost settings of `transaction_cost`, charged on every trade and on the
-            settlement's closing trade.
+        settings (HedgeSettings): rebalancing, settlement and costs. The costs are charged on every trade and on
+            the settlement's closing trade.
 
     Returns:
-        The `HedgeOutcome` of the batch.
+        HedgeOutcome: the batch's P&L, costs and positions.
 
     Raises:
-        ValueError: if a shape does not match, `tau` is out of range, `rebalance_every` is not an integer >= 1,
-            `settlement` is unknown, the policy returns the wrong shape, or a cost setting, `strike` or a
-            settlement price is invalid (see `transaction_cost` and `settlement.py`).
+        ValueError: if a shape does not match, `tau` is out of range, the policy returns the wrong shape, or
+            `strike` or a settlement price is not positive.
     """
-    if settlement not in SETTLEMENTS:
-        raise ValueError(f"settlement must be one of {tuple(SETTLEMENTS)}, got {settlement!r}")
-    rebalance_every = _check_rebalance_every(rebalance_every)
-    spot = _as_float(spot)
-    dtype, device = spot.dtype, spot.device
-    if spot.ndim != 2 or spot.shape[0] == 0:
-        raise ValueError(f"spot must have shape (nb_scenarios, n_days) with nb_scenarios >= 1, got {tuple(spot.shape)}")
+    inputs, spot, tau, premium, strike, rate = _check_scenarios(inputs, spot, tau, premium, strike, rate)
     nb_scenarios, n_days = spot.shape
-    inputs = _as_float(inputs, dtype)
-    if inputs.ndim != 3 or inputs.shape[0] != nb_scenarios or inputs.shape[2] != n_days:
-        raise ValueError(
-            f"inputs must have shape ({nb_scenarios}, nb_features, {n_days}) to match spot, got {tuple(inputs.shape)}"
-        )
-    tau = torch.as_tensor(tau, device=device)
-    if tau.is_floating_point() or tau.shape != (nb_scenarios,):
-        raise ValueError(f"tau must be an int tensor of shape ({nb_scenarios},), got {tau.dtype} {tuple(tau.shape)}")
-    if not torch.all((tau >= 0) & (tau < n_days)):
-        raise ValueError(f"tau must be in [0, {n_days - 1}], the days of spot")
-    tau = tau.long()
-    per_scenario = {}
-    for name, value in (("premium", premium), ("rate", rate), ("strike", strike)):
-        value = torch.as_tensor(value, dtype=dtype, device=device)
-        if value.shape not in ((), (nb_scenarios,)):
-            raise ValueError(f"{name} must be a scalar or of shape ({nb_scenarios},), got {tuple(value.shape)}")
-        per_scenario[name] = value.expand(nb_scenarios)  # a scalar becomes one value per scenario
-    premium, rate, strike = per_scenario["premium"], per_scenario["rate"], per_scenario["strike"]
 
-    days = torch.arange(n_days, device=device)
-    discount = torch.exp(-rate[:, None] * days / DAYS_PER_YEAR)  # e^{-r t_d}, (nb_scenarios, n_days)
     # Every day past τ reads day τ, so a scenario is frozen at its τ: an interval past τ earns nothing and the
     # NaNs after expiry are never read. The discount is frozen too, or a held position would earn its drift.
+    days = torch.arange(n_days, device=spot.device)
+    discount = torch.exp(-rate[:, None] * days / DAYS_PER_YEAR)  # e^{-r t_d}, (nb_scenarios, n_days)
     until_tau = torch.minimum(days, tau[:, None])
     frozen = torch.gather(spot, 1, until_tau)
     spot_disc = torch.gather(discount, 1, until_tau) * frozen
-    rows = torch.arange(nb_scenarios, device=device)  # with `tau`, picks each scenario's own day τ
 
-    position = torch.zeros(nb_scenarios, dtype=dtype, device=device)  # δ_{-1} = 0: no shares before day 0
-    gains = torch.zeros(nb_scenarios, dtype=dtype, device=device)
-    costs = torch.zeros(nb_scenarios, dtype=dtype, device=device)
+    # The hedge dates, in order
+    position = torch.zeros(nb_scenarios, dtype=spot.dtype, device=spot.device)  # δ_{-1} = 0: no shares before day 0
+    gains, costs = torch.zeros_like(position), torch.zeros_like(position)
     positions = []
-    for d in range(0, int(tau.max()), rebalance_every):
-        alive = d < tau
-        features = torch.where(alive[:, None], inputs[:, :, d], torch.zeros((), dtype=dtype, device=device))
-        proposed = policy(features, position)
-        trade = proposed if isinstance(proposed, Trade) else None
-        if trade is not None:
-            proposed = trade.position
-        if not isinstance(proposed, torch.Tensor) or proposed.shape != (nb_scenarios,):
-            got = tuple(proposed.shape) if isinstance(proposed, torch.Tensor) else type(proposed).__name__
-            raise ValueError(f"policy must return a tensor of shape ({nb_scenarios},), got {got}")
-        new = torch.where(alive, proposed.to(dtype), position)  # an ended scenario keeps its position
-        if trade is None:
-            trade_cost = transaction_cost(new - position, frozen[:, d], proportional, fixed, kappa)
-        else:
-            if trade.planned.shape != (nb_scenarios,) or trade.indicator.shape != (nb_scenarios,):
-                raise ValueError(f"a Trade's fields must all have shape ({nb_scenarios},)")
-            made = torch.where(alive, trade.indicator.to(dtype), torch.zeros((), dtype=dtype, device=device))
-            trade_cost = transaction_cost(trade.planned.to(dtype), frozen[:, d], proportional, fixed, kappa, made)
-        costs = costs + discount[:, d] * trade_cost
+    for d in range(0, int(tau.max()), settings.rebalance_every):
+        position, cost = _rebalance(policy, inputs[:, :, d], position, d < tau, frozen[:, d], settings)
+        costs = costs + discount[:, d] * cost
         # The position chosen on day d earns from d to the next hedge date, or to τ if that comes first.
-        nxt = min(d + rebalance_every, n_days - 1)
-        gains = gains + new * (spot_disc[:, nxt] - spot_disc[:, d])
-        position = new
-        positions.append(new)
+        nxt = min(d + settings.rebalance_every, n_days - 1)
+        gains = gains + position * (spot_disc[:, nxt] - spot_disc[:, d])
+        positions.append(position)
 
     # Settlement at τ: the payoff owed to the holder plus the cost of closing the share position. The shares'
     # value is already in `gains`, so closing them changes the P&L only by that trade's cost.
-    settle = SETTLEMENTS[settlement]
-    spot_tau = frozen[rows, tau]
-    settled = settle(spot_tau, position, strike, proportional, fixed, kappa)
+    settle = SETTLEMENTS[settings.settlement]
+    rows = torch.arange(nb_scenarios, device=spot.device)  # with `tau`, picks each scenario's own day τ
+    spot_tau, discount_tau = frozen[rows, tau], discount[rows, tau]
+    settled = settle(spot_tau, position, strike, *settings.costs)
     payoff = settle(spot_tau, position, strike)  # the same settlement without costs, to split the costs out
-    discount_tau = discount[rows, tau]
     pnl = premium + gains - costs - discount_tau * settled
     costs = costs + discount_tau * (settled - payoff)  # add the closing trade's cost to the reported costs
-    stacked = torch.stack(positions, dim=1) if positions else torch.zeros((nb_scenarios, 0), dtype=dtype, device=device)
+    stacked = torch.stack(positions, dim=1) if positions else spot.new_zeros((nb_scenarios, 0))
     return HedgeOutcome(pnl=pnl, costs=costs, positions=stacked)

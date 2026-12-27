@@ -97,6 +97,7 @@ The pipeline mirrors the tree surrogate's: generate a dataset, train, test. The 
 - [x] Round 6 experiments: the gate's width against the CVaR level
 - [x] Make the target and the gate always on, at $\eta$ = 0.3, and start $\rho$ from the costs
 - [x] Remove the code that loads older checkpoints
+- [x] Clean up the Deep Hedging code
 - [ ] Decide how `test-hedge` picks the band target
   Tune the target with the width, or choose it from the costs, so the strongest band is always the one compared ([B-044](BUGS.md#b-044-fee-runs-scored-the-network-against-bands-that-trade-to-their-edge-only)). Discuss with the user before changing the code.
 - [ ] Experiments: SAC on the new P&L (optional)

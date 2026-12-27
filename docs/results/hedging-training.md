@@ -96,7 +96,7 @@ How the exercise date $\tau$ is found stays a choice per dataset, so suboptimal 
 | Method | The holder exercises |
 |---|---|
 | `tree` | at the tree's boundary, optimally |
-| `lsm` | by Longstaff-Schwartz's rule, to compare with the legacy results |
+| `lsm` | by Longstaff-Schwartz's rule, fitted on the contract's own paths. It needs many paths per contract: with one, the fit is exact and the holder exercises with perfect hindsight |
 | `never` | never early, so the put is European |
 | `late` | at $(1 - \text{shift})\thinspace  S^{\ast}$, a fraction `shift` below the boundary |
 
@@ -257,7 +257,7 @@ Straight-through is the only cheap option that keeps the P&L exact. Its approxim
 
 ### What it implies
 
-The gradient is biased. It is the slope of $s$, not of the true expected fee. Its direction is right, since a smaller trade is closer to no trade, but its size depends on $\kappa$. A small $\kappa$ gives strong signals only for very small trades, and a large one pushes on bigger trades too. So $\kappa$ is a training setting, tried over a few values. Of 0.001 to 0.1 shares, 0.003 trains best ([hedging-results.md, Under a fixed fee the network only ties the best band](hedging-results.md#under-a-fixed-fee-the-network-only-ties-the-best-band)).
+The gradient is biased. It is the slope of $s$, not of the true expected fee. Its direction is right, since a smaller trade is closer to no trade, but its size depends on $\kappa$. A small $\kappa$ gives strong signals only for very small trades, and a large one pushes on bigger trades too. So $\kappa$ is a training setting, tried over a few values. Of 0.001 to 0.1 shares, 0.003 trains best ([hedging-results.md, Under a fixed fee the network only ties the best band](hedging-results.md#under-a-fixed-fee-the-network-only-ties-the-best-band)), so 0.003 is the default (`KAPPA`, `--kappa`). Those runs had no gate. With it, $\kappa$ shapes the closing trade's gradient only ([The gate](#the-gate)).
 
 The fee widens the band through trading days only. On a day the network trades, the clamp puts $\delta_k$ on a band edge, and "shrink $x_k$" moves that edge toward yesterday's position, which widens the band. Once the trade is exactly 0, the fee and its gradient disappear. Holding days give no fee gradient, which is fine, because no fee was paid.
 
@@ -381,7 +381,7 @@ Pinned by `tests/unit/test_pnl.py::test_the_gate_lets_a_fee_three_dates_ahead_re
 | `band_trade(position, lower, upper, target, gate_width)` | `optionpricing/hedging/trades.py` | The one rule by which a band holds or trades. Returns a `Trade(position, planned, indicator)`. The network and the band baselines (`band_hedge`, `whalley_wilmott`) all call it. |
 | `hedge_pnl` | `optionpricing/hedging/pnl.py` | A policy may return a `Trade`. The cost is then `transaction_cost(planned, S, ..., indicator=indicator)` = `indicator * (ε |planned| S + f)`. A bare position keeps the old path (`no_hedge`, `delta_hedge`, the baselines). |
 | `BandNetwork(..., init_rho, gate_width)` | `optionpricing/ml/hedging/hedge_model.py` | `init_rho` the starting $\rho$, default None (0.006, almost at the edge). `gate_width` = $\eta$, default `GATE_WIDTH` = 0.3, always positive: the network always returns a `Trade`. The width is a training setting and is not saved, so a loaded network has the default. The cap on $\rho$ is the constant `RHO_MAX` = 0.9. |
-| `HedgeTrainConfig.gate_width`, `FEE_INIT_RHO` | `optionpricing/ml/hedging/hedge_training.py` | $\eta$ is constant over the run. $\rho$ starts from the costs, with no setting: at `FEE_INIT_RHO` = 0.5 under a fixed fee, else at 0.006. |
+| `HedgeTrainConfig.gate_width`, `FEE_INIT_RHO` | `optionpricing/ml/hedging/hedge_config.py`, `optionpricing/ml/hedging/hedge_training.py` | $\eta$ is constant over the run. $\rho$ starts from the costs, with no setting: at `FEE_INIT_RHO` = 0.5 under a fixed fee, else at 0.006. |
 | `--gate_width` | `python main.py train-hedge` | The same, as a flag. |
 
 **Why $\rho$ can now start at 0.5.** Starting at 0.5 lets training move $\rho$ either way, so its direction checks the gradient: up under the fee, down under 1% alone.
@@ -786,7 +786,7 @@ and that the minimizing $w$ is the VaR. So each training step sets $w$ to the Va
 ## The pipeline
 
 The pipeline has three steps, as for the tree surrogate:
-1. **Dataset** (`generate_hedge_dataset.py`) simulates the paths, draws one contract per path, and computes the premium (the surrogate's price at $t_0$), the surrogate's delta and gamma per day, the boundary and $\tau$. It saves them with the metadata that produced them (seeds, ranges, surrogate checkpoint, exercise method).
+1. **Dataset** (`generate_hedge_dataset.py`) simulates the paths, draws one contract per path, and computes the premium (the surrogate's price at $t_0$), the surrogate's delta and gamma per day, and $\tau$. It saves them with the metadata that produced them (seeds, ranges, surrogate checkpoint, exercise method).
 2. **Training** (`hedge_training.py`, run as `python main.py train-hedge`) trains the band network on a dataset.
 3. **Testing** (`hedge_evaluation.py`, run as `python main.py test-hedge`) scores the network and every baseline (no hedge, surrogate delta, a fixed band, the Whalley-Wilmott band) on a test dataset with its own seed.
 
@@ -796,7 +796,7 @@ Every hedger is tested on the same paths, so their differences come from the hed
 |---|---|
 | Paths (daily), contracts, premiums | Rebalancing frequency (weekly dates are a subset of the daily ones) |
 | Surrogate delta and gamma per day | Cost rates $\varepsilon$ and $f$, and $\kappa$ |
-| Boundary and $\tau$, from the chosen method | Settlement, risk measure, $\alpha$ or $\lambda$ |
+| $\tau$, from the chosen method | Settlement, risk measure, $\alpha$ or $\lambda$ |
 | Metadata | Network size, learning rate, the gate's width, the target and its start |
 
 **Why three steps.** Every choice can be changed at its own step without redoing the others. One dataset serves many experiments, and a policy can be tested at costs it wasn't trained on. Computing the surrogate features once matters, because 50,000 paths × 365 days is about 18 million surrogate queries. The last week before expiry is outside the surrogate's domain ($T$ ≥ 1 week) and goes to its tree route, which takes most of the generation time. It is paid once ([Dataset checks](hedging-results.md#dataset-checks)).
@@ -869,7 +869,7 @@ flowchart TB
 ```
 
 How to read it, top to bottom:
-- **Settings.** `HedgeSettings` says how a hedge is booked: rebalancing, settlement and costs. Its fields are the keyword names of `hedge_pnl`, so it is passed as `**asdict(settings)`. `RiskMeasure` says how a P&L sample is judged. Both are frozen dataclasses that check their own fields.
+- **Settings.** `HedgeSettings` says how a hedge is booked: rebalancing, settlement and costs. `hedge_pnl` takes it whole, so a setting is named in one place. `RiskMeasure` says how a P&L sample is judged. Both are frozen dataclasses that check their own fields.
 - **A hedger.** A policy only sees an `inputs` tensor, and the network and the baselines read different features. A `Hedger` pairs a policy with the function that builds its inputs from the bank, so any hedger can be booked on any bank.
 - **Booking.** `hedge_batch` hedges a list of scenarios and keeps the autograd graph, for a training step. `hedge_bank` runs `hedge_batch` over the whole bank in batches without a graph, for validation and test. Batches end on different days, so it pads each batch's positions with each path's last position, which is the position it holds after $\tau$ anyway. Both go through `hedge_pnl`, the only place the accounting lives ([One P&L function](#one-pl-function)).
 - **The outcome.** `HedgeOutcome` holds each path's P&L, costs and positions. The number of trades is derived from the positions (`trades`), so it is never stored twice.

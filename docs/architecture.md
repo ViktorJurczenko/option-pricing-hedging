@@ -97,8 +97,10 @@ The environment of the SAC hedger. Its P&L has two known bugs ([B-037](../.claud
 |---|---|---|
 | [generate_hedge_dataset.py](../optionpricing/ml/hedging/generate_hedge_dataset.py) | the bank of hedging scenarios: paths, exercise days, surrogate Greeks | [hedging-training.md](results/hedging-training.md) |
 | [hedge_dataset.py](../optionpricing/ml/hedging/hedge_dataset.py) | loads a bank, refuses banks that don't belong together, and hedges it (`Hedger`, `hedge_batch`, `hedge_bank`) | [hedging-training.md](results/hedging-training.md) |
-| [hedge_model.py](../optionpricing/ml/hedging/hedge_model.py) | the no-transaction band network around the surrogate delta | |
-| [hedge_training.py](../optionpricing/ml/hedging/hedge_training.py) | Deep Hedging training: minimize a risk measure of the P&L | |
+| [hedge_baselines.py](../optionpricing/ml/hedging/hedge_baselines.py) | the baselines on a bank: their features, the grids of the bands and `tune_baseline` | [hedging-results.md](results/hedging-results.md#first-evaluation) |
+| [hedge_model.py](../optionpricing/ml/hedging/hedge_model.py) | the no-transaction band network around the surrogate delta | [hedging-training.md](results/hedging-training.md#the-band-network) |
+| [hedge_config.py](../optionpricing/ml/hedging/hedge_config.py) | `HedgeTrainConfig`, the settings of a training run, and their defaults | [hedging-training.md](results/hedging-training.md#the-defaults) |
+| [hedge_training.py](../optionpricing/ml/hedging/hedge_training.py) | Deep Hedging training: minimize a risk measure of the P&L | [hedging-training.md](results/hedging-training.md#the-new-training-step) |
 | [hedge_evaluation.py](../optionpricing/ml/hedging/hedge_evaluation.py) | the network and every baseline scored on one test bank, the bands tuned on validation | [hedging-training.md](results/hedging-training.md) |
 | [legacy/](../optionpricing/ml/hedging/legacy) | the SAC agent: policy, critics, replay buffer, training loop | [hedging-rl.md](results/hedging-rl.md) |
 
@@ -125,7 +127,7 @@ Everything runs from the project root, since imports are absolute (`from optionp
 | `python -m optionpricing.ml.hedging.generate_hedge_dataset` | | writes `artifacts/data/hedge_<split>.npz`, ~5 min on 6 cores at defaults |
 | `python -m optionpricing.ml.surrogate.legacy.generate_lsm_dataset` | | writes the legacy surrogate's dataset |
 
-[hedge_flags.py](../scripts/hedge_flags.py) holds the flags `train-hedge` and `test-hedge` share, one per field of `HedgeSettings` and `RiskMeasure`.
+[hedge_flags.py](../scripts/hedge_flags.py) holds what `train-hedge` and `test-hedge` share: their default files, and one flag per field of `HedgeSettings` and `RiskMeasure`.
 
 `--split_ratio` and `--seed` must match between `train-ml` and `test-ml`. `test-hedge` reads the cost and risk flags from the network's checkpoint unless they are given, so by default it tests at the training settings. The cost flags and the Longstaff-Schwartz settings must match between `train-hedge-legacy` and `test-hedge-legacy` for a fair comparison. The generators resume after an interruption, and refuse to resume with other settings.
 

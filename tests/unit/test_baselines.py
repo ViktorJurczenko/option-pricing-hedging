@@ -6,7 +6,7 @@ import pytest
 import torch
 
 from optionpricing.hedging import baselines as b
-from optionpricing.hedging.pnl import hedge_pnl
+from optionpricing.hedging.pnl import HedgeSettings, hedge_pnl
 
 STRIKE = 100.0
 
@@ -170,9 +170,9 @@ def test_band_saves_fixed_fees_that_the_delta_hedge_pays():
     delta = (-0.5 - 0.02 * torch.cumsum(torch.randn(8, n_days, generator=gen, dtype=torch.float64), dim=1)).clamp(-1, 0)
     inputs = b.baseline_inputs(spot, delta, 0.03, 0.1, 0.03)
     args = dict(inputs=inputs, spot=spot, tau=torch.full((8,), n_days - 1), premium=4.0, strike=STRIKE, rate=0.03)
-    fee_only = {"fixed": 0.05, "kappa": 0.01}
-    delta_fees = hedge_pnl(b.delta_hedge, **args, **fee_only).costs
-    band_fees = hedge_pnl(b.band_hedge(0.05, "delta"), **args, **fee_only).costs
+    fee_only = HedgeSettings(fixed=0.05)
+    delta_fees = hedge_pnl(b.delta_hedge, **args, settings=fee_only).costs
+    band_fees = hedge_pnl(b.band_hedge(0.05, "delta"), **args, settings=fee_only).costs
     assert torch.all(band_fees < delta_fees)
     # the delta hedge trades on every one of the 20 hedge dates (delta moves each day), plus the closing trade
     torch.testing.assert_close(

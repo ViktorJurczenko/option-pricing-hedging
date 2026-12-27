@@ -9,8 +9,9 @@ import pytest
 
 from optionpricing.hedging.pnl import HedgeSettings
 from optionpricing.hedging.risk import RiskMeasure
+from optionpricing.ml.hedging.hedge_config import HedgeTrainConfig
 from optionpricing.ml.hedging.hedge_evaluation import BAND, NETWORK, WHALLEY_WILMOTT, EvalConfig
-from optionpricing.ml.hedging.hedge_training import HedgeTrainConfig, TrainReport
+from optionpricing.ml.hedging.hedge_training import TrainReport
 from scripts import test_hedge, train_hedge
 from tests.helpers import make_parser, write_hedge_bank, write_put_surrogate
 
@@ -108,7 +109,7 @@ def test_train_hedge_saves_where_test_hedge_loads_and_validates_on_its_tuning_ba
 def test_train_hedge_rejects_a_bad_setting_before_reading_the_banks(tmp_path, monkeypatch):
     monkeypatch.setattr(train_hedge, "train_hedging_model", no_call("train_hedging_model"))
     # the banks do not exist either: the setting must be refused first
-    args = make_parser(train_hedge).parse_args(["--train_path", str(tmp_path / "x.npz"), "--fixed", "1"])
+    args = make_parser(train_hedge).parse_args(["--train_path", str(tmp_path / "x.npz"), "--kappa", "0"])
     with pytest.raises(ValueError, match="kappa"):
         train_hedge.run(args)
 
@@ -213,6 +214,14 @@ def test_test_hedge_inherits_the_training_settings_a_flag_does_not_set(banks):
     # the cost is the flag's, the fee and the risk level the training's
     assert config.hedging == HedgeSettings(proportional=0.001, fixed=0.5, kappa=0.02)
     assert config.risk == RiskMeasure(alpha=0.9)
+
+
+def test_test_hedge_needs_a_kappa_to_add_a_fee_to_a_network_saved_without_one(banks):
+    trained = HedgeTrainConfig(hedging=HedgeSettings(kappa=None))  # as the networks trained without a fee store it
+    with pytest.raises(ValueError, match="kappa is needed when fixed > 0"):
+        test_hedge.eval_config(hedge_test_args(banks, "--fixed", "0.5"), trained)
+    config = test_hedge.eval_config(hedge_test_args(banks, "--fixed", "0.5", "--kappa", "0.02"), trained)
+    assert config.hedging == HedgeSettings(fixed=0.5, kappa=0.02)
 
 
 def test_test_hedge_names_a_missing_checkpoint_and_the_way_around_it(banks, tmp_path, monkeypatch):

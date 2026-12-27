@@ -7,12 +7,16 @@ smooth look-alike `s(x) = 1 - exp(-|x| / kappa)`. The cost is exact and only its
 
 A band that trades through a gate (`trades.py`) passes its own trade indicator instead. The whole cost is then
 `indicator * (proportional * |trade| * spot + fixed)`, so its gradient comes from the gate and `kappa` plays no
-part.
+part. For the band network, `kappa` therefore shapes the fee's gradient on the closing trade only (`settlement.py`).
 """
 
 import math
 
 import torch
+
+# The default `kappa`, in shares. Of the five values from 0.001 to 0.1 tried under a $0.05 fee, it trained best
+# (docs/results/hedging-results.md, "Under a fixed fee the network only ties the best band").
+KAPPA = 0.003
 
 
 def _check_rate(name: str, value: float) -> None:

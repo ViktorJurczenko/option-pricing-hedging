@@ -390,7 +390,7 @@ Protocol: one contract per path, drawn uniformly over $T$ from 3 months to
 1 year, $\sigma$ 15-30%, $r$ 2-6% and $S_0/K$ 0.9-1.1. The test bank has 20,000
 paths (seed 3). Each band's parameter was tuned on CVaR on a separate
 validation bank of 10,000 paths (seed 2), over the default grids of
-`hedge_evaluation.py`: 13 half-widths from 0 to 0.4 shares and 9 risk
+`hedge_baselines.py`: 13 half-widths from 0 to 0.4 shares and 9 risk
 aversions from 0.1 to 10 per $. Deltas come from the
 surrogate, settlement is in cash. Mean P&L is given ± one standard error.
 Run on 2026-11-17.

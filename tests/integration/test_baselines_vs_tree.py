@@ -15,7 +15,7 @@ import torch
 
 from optionpricing.hedging import baselines as b
 from optionpricing.hedging.exercise import exercise_days
-from optionpricing.hedging.pnl import hedge_pnl
+from optionpricing.hedging.pnl import HedgeSettings, hedge_pnl
 from optionpricing.hedging.risk import cvar
 from optionpricing.hedging.simulator import DAYS_PER_YEAR, simulate_scenarios
 from optionpricing.pricing.american.batch_binomial_tree import price_put_batch
@@ -70,7 +70,7 @@ def test_mean_pnl_is_zero_at_zero_cost(hedge_args, policy):
 def test_delta_hedge_removes_most_of_the_risk_and_its_error_grows_like_sqrt_dt(hedge_args):
     unhedged = hedge_pnl(b.no_hedge, **hedge_args).pnl
     daily = hedge_pnl(b.delta_hedge, **hedge_args).pnl
-    every4 = hedge_pnl(b.delta_hedge, **hedge_args, rebalance_every=4).pnl
+    every4 = hedge_pnl(b.delta_hedge, **hedge_args, settings=HedgeSettings(rebalance_every=4)).pnl
     # Measured ratio 0.081 (`docs/results/hedging-results.md`, "Baseline checks"). 0.15 leaves room. A sign error
     # in delta would hold -delta, which adds the option's moves instead of cancelling them, so it would roughly
     # double the error of not hedging.
@@ -92,9 +92,9 @@ def test_bands_beat_the_delta_hedge_under_proportional_costs(hedge_args, band):
     # delta hedge's, with a paired bootstrap standard error of 0.09-0.11, so a margin of 1.0 is ~9
     # standard errors below the measured gap. They win by trading less: their costs are 0.49 and 0.54 of the
     # delta hedge's, against the bound of 0.75.
-    costs = {"proportional": 0.01}
-    delta = hedge_pnl(b.delta_hedge, **hedge_args, **costs)
-    out = hedge_pnl(band, **hedge_args, **costs)
+    costs = HedgeSettings(proportional=0.01)
+    delta = hedge_pnl(b.delta_hedge, **hedge_args, settings=costs)
+    out = hedge_pnl(band, **hedge_args, settings=costs)
     assert cvar(out.pnl) > cvar(delta.pnl) + 1.0
     assert out.costs.mean() < 0.75 * delta.costs.mean()
 
@@ -102,7 +102,7 @@ def test_bands_beat_the_delta_hedge_under_proportional_costs(hedge_args, band):
 def test_tune_finds_an_interior_band_width_under_costs(hedge_args):
     # Too narrow overtrades, too wide leaves the put unhedged, so the best CVaR lies inside the grid.
     def score(policy):
-        return cvar(hedge_pnl(policy, **hedge_args, proportional=0.01).pnl).item()
+        return cvar(hedge_pnl(policy, **hedge_args, settings=HedgeSettings(proportional=0.01)).pnl).item()
 
     grid = [0.0, 0.05, 0.1, 0.2, 0.4, 0.8]
     best, scores = b.tune(b.band_hedge, grid, score)

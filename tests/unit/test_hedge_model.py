@@ -21,7 +21,6 @@ def make_batch(n=3, n_days=4, seed=0):
         "spot": spot,
         "delta": -torch.rand(n, n_days, generator=g, dtype=torch.float64),
         "gamma": 0.05 * torch.rand(n, n_days, generator=g, dtype=torch.float64),
-        "boundary": 60 + 10 * torch.rand(n, n_days, generator=g, dtype=torch.float64),
         "time_left": (n_days - torch.arange(n_days, dtype=torch.float64)).expand(n, n_days) / 365,
         "sigma": 0.15 + 0.15 * torch.rand(n, generator=g, dtype=torch.float64),
         "rate": 0.02 + 0.04 * torch.rand(n, generator=g, dtype=torch.float64),
@@ -208,7 +207,6 @@ def test_load_refuses_a_file_that_is_not_a_hedge_policy(tmp_path):
     [
         (torch.zeros(6), torch.ones(5), {}, "one entry per feature"),
         (torch.zeros(4), torch.ones(4), {}, "one entry per feature"),  # too short to hold the delta row
-        # 7 was the boundary distance, an input since removed
         (torch.zeros(7), torch.ones(7), {}, "one entry per feature"),
         (torch.zeros(6), torch.zeros(6), {}, "std must be > 0"),
         (torch.zeros(6), torch.ones(6), {"depth": 0}, "depth and width"),
@@ -219,7 +217,8 @@ def test_load_refuses_a_file_that_is_not_a_hedge_policy(tmp_path):
         (torch.zeros(6), torch.ones(6), {"init_rho": 0.0}, "init_rho"),
         (torch.zeros(6), torch.ones(6), {"gate_width": 0.0}, "gate_width"),
         (torch.zeros(6), torch.ones(6), {"gate_width": math.nan}, "gate_width"),
-        # the hard decision is no longer an option for the network
+        (torch.zeros(6), torch.ones(6), {"gate_width": math.inf}, "gate_width"),
+        # None is band_trade's hard decision, which the network never trains through
         (torch.zeros(6), torch.ones(6), {"gate_width": None}, "gate_width must be positive"),
     ],
 )
@@ -447,14 +446,6 @@ def test_a_trade_cuts_the_gradient_on_the_held_position_but_still_trains_the_ban
     assert start.grad.item() == 0.0
     grads = torch.cat([p.grad.flatten() for p in model.parameters() if p.grad is not None])
     assert torch.isfinite(grads).all() and grads.abs().sum() > 0
-
-
-@pytest.mark.parametrize("width", [-1.0, 0.0, math.inf, None])
-def test_the_gate_width_setter_refuses_a_width_that_is_not_positive_and_finite(width):
-    model = target_network()
-    with pytest.raises(ValueError, match="gate_width must be positive"):
-        model.gate_width = width
-    assert model.gate_width == hm.GATE_WIDTH  # a refused width leaves the network's alone
 
 
 def test_the_gate_width_is_not_saved_so_a_loaded_network_has_the_default(tmp_path):

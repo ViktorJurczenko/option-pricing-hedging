@@ -54,11 +54,6 @@ class ScenarioBank:
         """Maturity of each contract in years, `days / DAYS_PER_YEAR`."""
         return self.days / DAYS_PER_YEAR
 
-    @property
-    def times(self) -> np.ndarray:
-        """Time in years of each step (column) of `spot`, shape `(max(days) + 1,)`."""
-        return np.arange(self.spot.shape[1]) / DAYS_PER_YEAR
-
     def select_contracts(self, start: int, stop: int) -> "ScenarioBank":
         """The bank of contracts `start` to `stop - 1` and their scenarios, so a job can work on a block of them.
 

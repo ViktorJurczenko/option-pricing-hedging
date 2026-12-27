@@ -1,7 +1,5 @@
 """Tests for optionpricing.ml.hedging.hedge_dataset: loading a hedge bank and refusing banks that do not match."""
 
-import math
-
 import numpy as np
 import pytest
 import torch
@@ -40,7 +38,6 @@ def test_a_scenario_carries_its_own_path_and_its_contracts_values(banks, train):
     raw = np.load(banks[0])
     item = train[3]  # scenario 3 is the second path of contract 1
     np.testing.assert_array_equal(item["spot"].numpy(), raw["spot"][3])
-    np.testing.assert_array_equal(item["boundary"].numpy(), raw["boundary"][1])
     assert item["premium"].item() == pytest.approx(raw["premium"][1], rel=1e-6)
     assert item["sigma"].item() == pytest.approx(raw["sigma"][1], rel=1e-6)
     assert item["rate"].item() == pytest.approx(raw["risk_free_rate"][1], rel=1e-6)
@@ -69,9 +66,9 @@ def test_dtype_sets_the_floating_tensors_and_tau_stays_an_integer(banks):
     assert item["tau"].dtype == torch.int64
 
 
-def test_settings_and_shift_come_back_as_python_values(train):
+def test_settings_come_back_as_python_values(train):
     assert train.settings["split"] == "train" and train.settings["days_range"] == (5, 12)
-    assert train.shift is None and math.isnan(train.settings["shift"]) and train.strike == 100.0
+    assert np.isnan(train.settings["shift"]) and train.strike == 100.0  # no shift is stored as NaN
 
 
 def test_every_day_the_hedge_reads_is_finite_so_the_bank_feeds_hedge_pnl(train):
@@ -116,6 +113,13 @@ def test_a_bank_with_another_shared_setting_is_refused_naming_it(train, key, val
     other = {**train.settings, key: value, "seed": 99}
     with pytest.raises(ValueError, match=f"other settings.*'{key}'"):
         check_compatible(train.settings, other)
+
+
+def test_an_array_the_loader_does_not_know_is_ignored(banks, train, tmp_path):
+    # banks generated before the boundary was dropped still hold it: it must not end up among the settings
+    path = tmp_path / "hedge_train.npz"
+    np.savez(path, **np.load(banks[0]), boundary=np.zeros((4, 13)))
+    assert set(HedgeDataset(path).settings) == set(train.settings) == set(gen.BANK_SETTINGS)
 
 
 def test_every_shared_setting_is_stored_in_a_bank(train):

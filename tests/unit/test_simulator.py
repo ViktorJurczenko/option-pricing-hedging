@@ -83,10 +83,6 @@ def test_each_scenario_is_priced_up_to_its_expiry_and_nan_after(bank):
     assert np.all(np.isnan(bank.spot[~alive]))
 
 
-def test_times_are_the_daily_grid(bank):
-    np.testing.assert_allclose(bank.times, np.arange(bank.spot.shape[1]) / 365)
-
-
 # path statistics
 
 

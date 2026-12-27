@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 import optionpricing.ml.hedging.generate_hedge_dataset as gen
-from optionpricing.hedging.exercise import daily_boundary
+from optionpricing.hedging.exercise import daily_boundary, exercise_days
 from optionpricing.hedging.simulator import ScenarioBank, simulate_scenarios
 from optionpricing.ml.hedging.generate_hedge_dataset import (
     CHUNK_COLUMNS,
@@ -112,13 +112,11 @@ def test_premium_of_the_real_surrogate_is_never_below_the_payoff(surrogate, smal
     assert np.all(premium >= np.maximum(100 - small_bank.moneyness * 100, 0))
 
 
-def test_boundary_is_stored_for_every_holder_and_tau_follows_the_holder(surrogate, small_bank):
-    never = label_contracts(small_bank, surrogate, "never", None, tree_steps=50)
-    tree = label_contracts(small_bank, surrogate, "tree", None, tree_steps=50)
-    np.testing.assert_array_equal(never["boundary"], daily_boundary(small_bank, nb_steps=50))
-    np.testing.assert_array_equal(never["boundary"], tree["boundary"])
-    np.testing.assert_array_equal(never["tau"], small_bank.days[small_bank.contract])
-    assert np.all(tree["tau"] <= never["tau"])
+@pytest.mark.parametrize(("method", "shift"), [("tree", None), ("late", 0.02), ("lsm", None), ("never", None)])
+def test_tau_follows_the_holder_at_the_generators_tree_steps(surrogate, small_bank, method, shift):
+    boundary = daily_boundary(small_bank, nb_steps=50) if method in ("tree", "late") else None
+    labels = label_contracts(small_bank, surrogate, method, shift, tree_steps=50)
+    np.testing.assert_array_equal(labels["tau"], exercise_days(small_bank, method, boundary, shift))
 
 
 # file_sha256

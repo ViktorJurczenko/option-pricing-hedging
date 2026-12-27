@@ -1,41 +1,25 @@
 """The Deep Hedging policy: a no-transaction band network around the surrogate delta (Imaki et al. 2021).
 
-At each hedge date `k` the network reads the day's features and the position held, and outputs two numbers
-`a_k, b_k`, turned into a band around the surrogate delta `Δ_k`:
+At each hedge date `k` the network reads the day's features and the position held, and outputs three numbers
+`a_k, b_k, c_k`. The first two are a band around the surrogate delta `Δ_k`, the third says how far a trade goes:
 
-    l_k = -softplus(a_k) ≤ 0,   u_k = softplus(b_k) ≥ 0,   δ_k = clamp(δ_{k-1}, Δ_k + l_k, Δ_k + u_k)
+    lower edge   Δ_k - softplus(a_k)
+    upper edge   Δ_k + softplus(b_k)
+    target       e_k + ρ_k (Δ_k - e_k),   with e_k the edge crossed and ρ_k = RHO_MAX sigmoid(c_k)
 
-Inside the band the position is exactly the one held, so `hedge_pnl` sees a zero trade and charges no cost.
-The output layer starts with zero weights and a very negative bias, so the untrained band has the same tiny
-width everywhere and the policy starts as the delta hedge (`docs/results/hedging-training.md`, "The band
-network").
+A position inside the band is held exactly, so it pays no cost. One outside is moved to the target. `ρ` = 0 trades to
+the edge, the better target under proportional costs, and `ρ` near 1 trades to delta, the better one under a fixed fee
+(.claude/BUGS.md, B-044). The trade goes through `trades.band_trade`, the rule the band baselines use too, with its
+straight-through gate of width `gate_width`, so a fee saved on a later date reaches `ρ` and the edges
+(.claude/BUGS.md, B-046). The gate changes gradients only, never a position.
 
-A third output `c_k` sets where a position that leaves the band is moved to: its edge, then a fraction
-`ρ_k = RHO_MAX sigmoid(c_k)` of the way on to delta,
+**The position held is read without a gradient.** With one, every date would multiply the gradient on the held
+position by how the band's edges react to it, and over hundreds of dates that product overflows (.claude/BUGS.md,
+B-050). Without it, the new position depends on the held one with a slope of exactly 1 on a held date and 0 on a
+trade. The training gradient is then a truncated one, and the forward pass is exact.
 
-    δ_k = e_k + ρ_k (Δ_k - e_k),   e_k = clamp(δ_{k-1}, Δ_k + l_k, Δ_k + u_k)
-
-`ρ` = 0 is the plain band, which trades to the edge (the better target under proportional costs), and `ρ`
-near 1 trades to delta (the better one under a fixed fee, BUGS.md B-044).
-
-The decision to trade is straight-through (`trades.band_trade`, of width `gate_width`) and the network returns a
-`Trade`, so a fee saved on a later date reaches `ρ` and the edges (BUGS.md B-046). The edges then learn both
-through the point the position is moved to and through how often the band is crossed. The gate changes
-gradients only: every position, P&L and score is that of the hard decision.
-
-Every trade goes through `band_trade`, the rule the band baselines use too.
-
-The network reads the position held as a feature, but without a gradient through it. With one, every date
-would multiply the gradient on the held position by how the band's edges react to it, and over hundreds of
-dates that product overflowed: a fee run with the gate at η = 0.1 reached gradient norms of 1e33 and then
-inf on every step (.claude/BUGS.md, B-050). Without it, the new position depends on the held one with a
-slope of exactly 1 on a held date and 0 on a trade, so nothing compounds along the path. The training
-gradient is then a truncated one: it leaves out how the band's edges react to the position held. The forward
-pass, and so every position, P&L and score, is exact.
-
-The network is a `pnl.Policy`: `model(inputs, position) -> position`, with `inputs` one hedge date of
-`hedge_inputs`. It standardizes its features itself, with the training bank's statistics stored as buffers, so a
-saved network prices raw features on any bank.
+The network is a `pnl.Policy`, called on one hedge date of `hedge_inputs`. It standardizes its features itself, with
+the training bank's statistics stored as buffers, so a saved network reads raw features on any bank.
 """
 
 import math
@@ -56,15 +40,14 @@ from optionpricing.ml.surrogate.tree.tree_model import ACTIVATIONS
 # - sigma, rate: the contract's volatility and risk-free rate, per year.
 # - delta: the surrogate's dV/dS of the put, in shares (in [-1, 0]). The band is centred on it.
 # - gamma: the surrogate's d2V/dS2 of the put, in shares per dollar.
-# The distance to the exercise boundary was an optional 7th feature. It added at most a cent of CVaR, since it is a
-# function of the others (docs/results/hedging-results.md, "The boundary input adds at most a cent"), so it went.
+# The distance to the exercise boundary is left out: it is a function of the others and adds at most a cent of CVaR
+# (docs/results/hedging-results.md, "The boundary input adds at most a cent").
 FEATURES = ("log_moneyness", "time_left", "sigma", "rate", "delta", "gamma")
 DELTA = FEATURES.index("delta")
 # Tag of the files `BandNetwork.save` writes, so `load` refuses anything else.
 FORMAT = "hedge_policy"
-# The largest fraction of the way from the band's edge to delta a trade can go. It was set for the hard decision,
-# under which the edges learn only through the target, by 1 - ρ times their move: the cap kept at least a tenth
-# of that gradient. Every network so far was trained at this cap, so it is no longer a setting.
+# The largest fraction of the way from the band's edge to delta a trade can go. The target moves by 1 - ρ times the
+# edge's move, so the cap keeps at least a tenth of that gradient for the edges.
 RHO_MAX = 0.9
 # Initial bias of the target logit: ρ = 0.9 sigmoid(-5) = 0.006, so the untrained network trades to the edge
 # like the plain band.
@@ -167,9 +150,8 @@ class BandNetwork(nn.Module):
         init_rho: `ρ` for every input at the start, in (0, `RHO_MAX`). None starts its logit at
             `TARGET_LOGIT`, `ρ` = 0.006, which trades almost to the edge.
         gate_width: `η` of `band_trade`, the width in shares of the trade decision's straight-through slope,
-            positive and finite. It only changes gradients, never a position, and can be changed between steps
-            (`gate_width` attribute). It is a training setting, so `save` does not keep it: a loaded network has
-            `GATE_WIDTH`.
+            positive and finite. It only changes gradients, never a position. It is a training setting, so `save`
+            does not keep it: a loaded network has `GATE_WIDTH`.
 
     Raises:
         ValueError: if `mean` and `std` are not both of shape `(len(FEATURES),)`, a std is not positive,
@@ -206,6 +188,9 @@ class BandNetwork(nn.Module):
             raise ValueError(f"activation must be one of {tuple(ACTIVATIONS)}, got {activation!r}")
         if init_rho is not None and not 0 < init_rho < RHO_MAX:
             raise ValueError(f"init_rho must be None or in (0, RHO_MAX = {RHO_MAX}), got {init_rho}")
+        # None is `band_trade`'s hard decision, which the network never trains through
+        if gate_width is None or not (gate_width > 0 and math.isfinite(gate_width)):
+            raise ValueError(f"gate_width must be positive and finite, got {gate_width}")
         self.hparams = {
             "depth": depth,
             "width": width,
@@ -213,7 +198,7 @@ class BandNetwork(nn.Module):
             "activation": activation,
             "init_rho": init_rho,
         }
-        self.gate_width = gate_width  # validated by the setter
+        self.gate_width = gate_width
         self.register_buffer("mean", mean)
         self.register_buffer("std", std)
         layers = []
@@ -228,18 +213,6 @@ class BandNetwork(nn.Module):
             fraction = None if init_rho is None else init_rho / RHO_MAX
             out.bias[2] = TARGET_LOGIT if fraction is None else math.log(fraction / (1 - fraction))
         self.net = nn.Sequential(*layers, out)
-
-    @property
-    def gate_width(self) -> float:
-        """`η` of the trade decision's straight-through gate, in shares."""
-        return self._gate_width
-
-    @gate_width.setter
-    def gate_width(self, value: float) -> None:
-        # None, the hard decision, is refused: the network always trains through the gate
-        if value is None or not (value > 0 and math.isfinite(value)):
-            raise ValueError(f"gate_width must be positive and finite, got {value}")
-        self._gate_width = value
 
     def _outputs(self, inputs: torch.Tensor, position: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """`(lower, upper, ρ)` for one hedge date. See `band`."""
@@ -306,9 +279,8 @@ class BandNetwork(nn.Module):
     def load(cls, path: str | os.PathLike) -> tuple["BandNetwork", dict]:
         """Rebuild a network saved by `save`. Returns `(network, extra)`.
 
-        Only the current network loads. A file saved by an older version of it is refused, rather than converted:
-        one that reads another number of features, misses a setting or stores one since removed, or has other layers (the two
-        outputs of a network without the target). Score it with the code of its time (git history).
+        Only the current network loads. A file with another number of features, other settings or other layers was
+        saved by an older version, and is refused rather than converted.
 
         Raises:
             ValueError: if the file was not written by `BandNetwork.save`, or was written by an older version of it.
@@ -330,7 +302,7 @@ class BandNetwork(nn.Module):
         model = cls(torch.zeros(n), torch.ones(n), **hparams)
         try:
             model.load_state_dict(checkpoint["state_dict"])
-        except RuntimeError as error:  # another layer shape, as the two outputs of a network without the target
+        except RuntimeError as error:  # another layer shape
             raise ValueError(f"{older}: its weights do not fit the network of its settings. {hint}") from error
         return model, checkpoint["extra"]
 

@@ -1,5 +1,5 @@
-"""The flags `train-hedge` and `test-hedge` share: how a hedge is booked (`HedgeSettings`) and the risk measure
-(`RiskMeasure`), one flag per field.
+"""What `train-hedge` and `test-hedge` share: their default files, and the flags of how a hedge is booked
+(`HedgeSettings`) and of the risk measure (`RiskMeasure`), one per field.
 
 `train-hedge` gives each flag its library default. `test-hedge` gives each the default None, which means "as the
 network was trained", so a test is run at the training costs and on the training objective unless a flag says
@@ -7,14 +7,34 @@ otherwise. Without a network the library defaults apply.
 """
 
 from dataclasses import fields, replace
+from pathlib import Path
 
 from optionpricing.hedging.pnl import SETTLEMENTS, HedgeSettings
 from optionpricing.hedging.risk import RISK_MEASURES, RiskMeasure
 
+# Where train-hedge saves the network and test-hedge loads it, and the banks they read.
+CHECKPOINT_PATH = "artifacts/checkpoints/hedge_network.pth"
+TRAIN_PATH, VALID_PATH, TEST_PATH = (f"artifacts/data/hedge_{split}.npz" for split in ("train", "val", "test"))
+# How a missing bank is made, for the error message.
+GENERATE = "python -m optionpricing.ml.hedging.generate_hedge_dataset --split {split}"
 # The flags of the two settings, in `HedgeSettings` and `RiskMeasure` field order. The risk measure's `name` is
 # `--risk` on the command line, the other flags are their field's name.
 HEDGING_FLAGS = tuple(f.name for f in fields(HedgeSettings))
 RISK_FLAGS = {"risk": "name", "alpha": "alpha", "lam": "lam"}
+
+
+def check_banks(paths: dict[str, tuple[str, str]]) -> None:
+    """Refuse a bank flag that names no file, with the command that generates the bank.
+
+    Args:
+        paths (dict[str, tuple[str, str]]): `{flag: (path, split)}`.
+
+    Raises:
+        FileNotFoundError: naming the flag, the path and the generator command.
+    """
+    for flag, (path, split) in paths.items():
+        if not Path(path).is_file():
+            raise FileNotFoundError(f"{flag}: no file at {path} (generate it with `{GENERATE.format(split=split)}`).")
 
 
 def add_settings_arguments(parser, inherit: bool) -> None:
@@ -56,14 +76,16 @@ def add_settings_arguments(parser, inherit: bool) -> None:
         "--fixed",
         default=default(hedging.fixed),
         type=float,
-        help="Fee per trade, in dollars. Needs --kappa." + note(hedging.fixed),
+        help="Fee per trade, in dollars."
+        + (" A network saved without a kappa also needs --kappa." if inherit else "")
+        + note(hedging.fixed),
     )
     group.add_argument(
         "--kappa",
         default=default(hedging.kappa),
         type=float,
-        help="Width of the fee's straight-through gradient, in shares. It shapes the gradient only, so it changes "
-        "no P&L." + note(hedging.kappa),
+        help="Width of the fee's straight-through gradient, in shares, for the closing trade: the gate carries the "
+        "other trades' gradient. It changes no P&L." + (note(hedging.kappa) or f" Default: {hedging.kappa}."),
     )
     group = parser.add_argument_group("risk", "The risk measure (RiskMeasure).")
     group.add_argument(
@@ -90,9 +112,6 @@ def resolve_settings(
 ) -> tuple[HedgeSettings, RiskMeasure]:
     """The settings of the parsed flags: each flag that is not None replaces its field of the base settings.
 
-    The flags of `add_settings_arguments(inherit=False)` are read without a base: `--kappa` defaults to None
-    there too, which would keep a base's `kappa`.
-
     Args:
         args: the parsed flags, from a parser with `add_settings_arguments`.
         base_hedging: the settings a None flag keeps, e.g. the network's training settings.
@@ -102,8 +121,7 @@ def resolve_settings(
         `(hedging, risk)`.
 
     Raises:
-        ValueError: as `HedgeSettings` and `RiskMeasure`, if the result is invalid (e.g. `--fixed` without
-            `--kappa`).
+        ValueError: as `HedgeSettings` and `RiskMeasure`, if the result is invalid.
     """
     hedging = {name: getattr(args, name) for name in HEDGING_FLAGS if getattr(args, name) is not None}
     risk = {field: getattr(args, flag) for flag, field in RISK_FLAGS.items() if getattr(args, flag) is not None}

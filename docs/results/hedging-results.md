@@ -67,7 +67,7 @@ Under a fixed fee per trade the picture changes. On average the network only tie
 
 **Critique.** "Within two standard errors" is a weak test on 2,000 paths, since it cannot see a bias smaller than a cent or two. The larger test bank of the [First evaluation](#first-evaluation) does see a small positive mean, which is still not fully explained.
 
-**Cost and size.** The validation bank took 50 s on 6 cores and 47 MB. The default 50,000 contracts take about 5 min and 295 MB. The (scenario, day) arrays `spot`, `delta` and `gamma` and the per-contract boundary are stored in float32.
+**Cost and size.** The validation bank took 50 s on 6 cores and 47 MB. The default 50,000 contracts take about 5 min and 295 MB. The (scenario, day) arrays `spot`, `delta` and `gamma` are stored in float32. These banks also held the boundary of each contract, which nothing reads, so the generator no longer stores it. That takes the default bank to about 222 MB (computed from the array sizes, not measured).
 
 ## Baseline checks
 
