@@ -11,11 +11,16 @@ __pycache__/
 .claude/settings.local.json
 
 # Generated outputs: datasets, checkpoints, logs, experiment runs. Only the
-# trained surrogate (206 KB) is tracked, so the README's pricer works from a clone.
+# trained surrogate (206 KB) and the four trained hedgers (20 KB each) are
+# tracked, so the README's pricer and hedger work from a clone.
 artifacts/*
 !artifacts/checkpoints/
 artifacts/checkpoints/*
 !artifacts/checkpoints/put_surrogate.pth
+!artifacts/checkpoints/hedge_network_cost1pct.pth
+!artifacts/checkpoints/hedge_network_cost01pct.pth
+!artifacts/checkpoints/hedge_network_cost1pct_fee5c.pth
+!artifacts/checkpoints/hedge_network_realistic.pth
 
 # Personal notes (REMINDER.md, course material), not shared
 notes/

@@ -17,7 +17,7 @@ scripts/                one module per main.py command
 tests/                  unit/, integration/, mutation/, helpers.py
 docs/                   this page, RESULTS.md, results/
 main.py                 the CLI entry point
-artifacts/              generated data, checkpoints, runs (gitignored)
+artifacts/              generated data, checkpoints, runs (gitignored, except the shipped models)
 notes/                  personal notes (gitignored)
 ```
 
@@ -133,12 +133,12 @@ Everything runs from the project root, since imports are absolute (`from optionp
 
 ## Generated outputs
 
-Everything a run writes goes under `artifacts/`, which is gitignored except for the trained surrogate. Each folder has one kind of content:
+Everything a run writes goes under `artifacts/`, which is gitignored except for the trained surrogate and four trained hedgers in `artifacts/checkpoints/`. Each folder has one kind of content:
 
 | Folder | Holds |
 |---|---|
 | `artifacts/data/` | the datasets the commands and modules read by default, such as `tree_put_dataset.npz`, `hedge_train.npz` and the ablation datasets `T0.25/` and `exercised_0.25/` |
-| `artifacts/checkpoints/` | the checkpoints the commands read and write by default, such as `put_surrogate.pth` |
+| `artifacts/checkpoints/` | the checkpoints the commands read and write by default, such as `put_surrogate.pth`, and the four shipped hedgers `hedge_network_*.pth`, one per cost setting, passed to `test-hedge` with `--checkpoint_path` |
 | `artifacts/runs/<area>/<YYYY-MM-DD>_<name>/` | one experiment: its datasets, checkpoints, logs, reports and analysis scripts |
 
 The areas are `surrogate`, `hedging` and `legacy-sac`. The date is the day the run started, so a listing sorts in the order the work was done. The name is short, lowercase and joined by hyphens, for example `artifacts/runs/hedging/2026-11-19_round2`. A run that only reruns a default command still goes in its own folder, through the command's output flags (`--output_dir`, `--checkpoint_path`, `--out_dir`).
