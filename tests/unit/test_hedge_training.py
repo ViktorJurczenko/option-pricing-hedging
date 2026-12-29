@@ -149,7 +149,7 @@ def test_epoch_zero_scores_the_untrained_network_and_the_best_epoch_is_returned(
 
 def test_training_lowers_the_objective_at_a_cost(banks):
     # Started at the delta hedge, the band trades every day at 1% cost. Widening it saves costs, so the training
-    # loss falls; at lr 1e-2 the band opens within a few steps (docs/results/hedging-results.md, "Training checks").
+    # loss falls; at lr 1e-2 the band opens within a few epochs (docs/results/hedging-rounds.md, "Training checks").
     result = train(banks, epochs=10, init_half_width=MIN_HALF_WIDTH)
     losses = [h["train_loss"] for h in result.history[1:]]
     assert losses[-1] < losses[0]
@@ -311,7 +311,7 @@ def test_the_spike_cap_lets_ordinary_steps_through_and_clips_spikes():
     # In the confirmation runs an epoch's largest step reached 4.6 times the epoch's mean norm, and the median of
     # these right-skewed norms sits below the mean, so a cap at 5 medians clipped ordinary steps. From about 30
     # times the usual norm, a step raises Adam's second moment enough to slow every later step for hundreds of
-    # steps (docs/results/hedging-training.md, "Stable training under a fee").
+    # steps (docs/results/hedging-rounds.md, "The confirmation runs").
     cap = spike_cap([1.0] * GUARD_WARMUP)
     assert cap > 5.0
     assert cap <= 30.0

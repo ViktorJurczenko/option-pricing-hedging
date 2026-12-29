@@ -41,7 +41,7 @@ from optionpricing.ml.surrogate.tree.tree_model import ACTIVATIONS
 # - delta: the surrogate's dV/dS of the put, in shares (in [-1, 0]). The band is centred on it.
 # - gamma: the surrogate's d2V/dS2 of the put, in shares per dollar.
 # The distance to the exercise boundary is left out: it is a function of the others and adds at most a cent of CVaR
-# (docs/results/hedging-results.md, "The boundary input adds at most a cent").
+# (docs/results/hedging-rounds.md, "The boundary input adds at most a cent").
 FEATURES = ("log_moneyness", "time_left", "sigma", "rate", "delta", "gamma")
 DELTA = FEATURES.index("delta")
 # Tag of the files `BandNetwork.save` writes, so `load` refuses anything else.
@@ -53,7 +53,7 @@ RHO_MAX = 0.9
 # like the plain band.
 TARGET_LOGIT = -5.0
 # The gate's width `η`, in shares. Under the fee, 0.3 trained at CVaR 95% has the best mean P&L of the widths and
-# CVaR levels tried, for a CVaR 95% within 6 cents of the best (docs/results/hedging-training.md, "Round 6").
+# CVaR levels tried, for a CVaR 95% within 6 cents of the best (docs/results/hedging-rounds.md, "Round 6").
 GATE_WIDTH = 0.3
 
 

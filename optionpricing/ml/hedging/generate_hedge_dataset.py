@@ -39,7 +39,7 @@ from optionpricing.ml.surrogate.tree.tree_pricer import PutSurrogate
 FORMAT = "hedge_dataset"
 # Each split gets its own default seed, so train, validation and test banks never share paths by accident.
 SPLIT_SEEDS = {"train": 1, "val": 2, "test": 3}
-# The contract family, `docs/results/hedging-training.md`, "The defaults". 92 days is the first whole day past
+# The contract family, `docs/results/hedging-training.md`, "The contracts". 92 days is the first whole day past
 # 3 months.
 DEFAULT_RANGES = {
     "days_range": (92, 365),

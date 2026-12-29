@@ -15,7 +15,7 @@ import math
 import torch
 
 # The default `kappa`, in shares. Of the five values from 0.001 to 0.1 tried under a $0.05 fee, it trained best
-# (docs/results/hedging-results.md, "Under a fixed fee the network only ties the best band").
+# (docs/results/hedging-rounds.md, "Under a fixed fee the network only ties the best band").
 KAPPA = 0.003
 
 

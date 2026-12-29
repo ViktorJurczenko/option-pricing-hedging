@@ -7,7 +7,7 @@ optionpricing/          the library, one importable package (pip install -e .)
   core/                 GBM simulator, pricer base class, generic metrics, keep-awake
   pricing/european/     Black-Scholes, Monte-Carlo
   pricing/american/     binomial trees, Longstaff-Schwartz, basis functions
-  hedging/              Deep Hedging building blocks (rebuild in progress)
+  hedging/              Deep Hedging building blocks
   hedging/legacy/       the SAC hedger's environment, baselines and evaluation
   ml/surrogate/         MLP surrogate pricer: tree/ (current), legacy/ (LSM-trained)
   ml/hedging/           Deep Hedging pipeline: scenario bank, band network, training
@@ -21,7 +21,7 @@ artifacts/              generated data, checkpoints, runs (gitignored, except th
 notes/                  personal notes (gitignored)
 ```
 
-Dependencies point one way: `core` <- `pricing` <- `hedging` <- `ml`. `scripts/` and `main.py` sit on top, and nothing in the package imports them or `tests/`. Pricing is split by option class, everything else by role. The SAC stack sits in `legacy/` subpackages while the hedger is rebuilt as Deep Hedging.
+Dependencies point one way: `core` <- `pricing` <- `hedging` <- `ml`. `scripts/` and `main.py` sit on top, and nothing in the package imports them or `tests/`. Pricing is split by option class, everything else by role. The SAC stack, the first hedger, sits in `legacy/` subpackages next to the Deep Hedging one.
 
 ## core/
 
@@ -61,7 +61,7 @@ The Deep Hedging building blocks. Each one is a file, and training, evaluation a
 | [simulator.py](../optionpricing/hedging/simulator.py) | `ScenarioBank`, seeded put contracts and their daily price paths | [hedging-training.md](results/hedging-training.md) |
 | [exercise.py](../optionpricing/hedging/exercise.py) | the day each holder exercises: optimal (tree), late, LSM or never | [hedging-training.md](results/hedging-training.md) |
 | [pnl.py](../optionpricing/hedging/pnl.py) | the terminal P&L of a hedged short put, the one place the accounting lives, with `HedgeSettings` (how a hedge is booked) and `HedgeOutcome` | [hedging-training.md](results/hedging-training.md) |
-| [trades.py](../optionpricing/hedging/trades.py) | `band_trade`, how a no-trade band holds or trades, for the network and the band baselines, with the optional straight-through gate on the decision | [hedging-training.md](results/hedging-training.md#the-gate-on-the-trade-decision-draft) |
+| [trades.py](../optionpricing/hedging/trades.py) | `band_trade`, how a no-trade band holds or trades, for the network and the band baselines, with the optional straight-through gate on the decision | [hedging-training.md](results/hedging-training.md#the-gate) |
 | [costs.py](../optionpricing/hedging/costs.py) | proportional and fixed transaction costs | |
 | [settlement.py](../optionpricing/hedging/settlement.py) | settlement at exercise or expiry, in cash or by delivery | |
 | [risk.py](../optionpricing/hedging/risk.py) | risk measures of the P&L, and `RiskMeasure`, the one training and testing are judged on | |
@@ -97,10 +97,10 @@ The environment of the SAC hedger. Its P&L has two known bugs ([B-037](../.claud
 |---|---|---|
 | [generate_hedge_dataset.py](../optionpricing/ml/hedging/generate_hedge_dataset.py) | the bank of hedging scenarios: paths, exercise days, surrogate Greeks | [hedging-training.md](results/hedging-training.md) |
 | [hedge_dataset.py](../optionpricing/ml/hedging/hedge_dataset.py) | loads a bank, refuses banks that don't belong together, and hedges it (`Hedger`, `hedge_batch`, `hedge_bank`) | [hedging-training.md](results/hedging-training.md) |
-| [hedge_baselines.py](../optionpricing/ml/hedging/hedge_baselines.py) | the baselines on a bank: their features, the grids of the bands and `tune_baseline` | [hedging-results.md](results/hedging-results.md#first-evaluation) |
-| [hedge_model.py](../optionpricing/ml/hedging/hedge_model.py) | the no-transaction band network around the surrogate delta | [hedging-training.md](results/hedging-training.md#the-band-network) |
+| [hedge_baselines.py](../optionpricing/ml/hedging/hedge_baselines.py) | the baselines on a bank: their features, the grids of the bands and `tune_baseline` | [hedging-rounds.md](results/hedging-rounds.md#first-evaluation) |
+| [hedge_model.py](../optionpricing/ml/hedging/hedge_model.py) | the no-transaction band network around the surrogate delta | [hedging-training.md](results/hedging-training.md#the-network) |
 | [hedge_config.py](../optionpricing/ml/hedging/hedge_config.py) | `HedgeTrainConfig`, the settings of a training run, and their defaults | [hedging-training.md](results/hedging-training.md#the-defaults) |
-| [hedge_training.py](../optionpricing/ml/hedging/hedge_training.py) | Deep Hedging training: minimize a risk measure of the P&L | [hedging-training.md](results/hedging-training.md#the-new-training-step) |
+| [hedge_training.py](../optionpricing/ml/hedging/hedge_training.py) | Deep Hedging training: minimize a risk measure of the P&L | [hedging-training.md](results/hedging-training.md#the-training-step) |
 | [hedge_evaluation.py](../optionpricing/ml/hedging/hedge_evaluation.py) | the network and every baseline scored on one test bank, the bands tuned on validation | [hedging-training.md](results/hedging-training.md) |
 | [legacy/](../optionpricing/ml/hedging/legacy) | the SAC agent: policy, critics, replay buffer, training loop | [hedging-rl.md](results/hedging-rl.md) |
 

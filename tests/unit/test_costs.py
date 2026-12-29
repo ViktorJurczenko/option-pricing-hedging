@@ -92,7 +92,7 @@ def test_gradient_in_trade_is_the_proportional_slope_plus_the_look_alike_slope(x
 
 
 def test_fee_gradient_matches_the_table_in_the_results_doc():
-    # docs/results/hedging-training.md, "What the gradient says": 4.76, 0.68 and ~0 dollars per share
+    # docs/results/hedging-training.md, "The closing trade": 4.76, 0.68 and ~0 dollars per share
     trade = trades([5e-4, 0.02, 0.2], requires_grad=True)
     transaction_cost(trade, SPOT, 0.0, FEE, KAPPA).sum().backward()
     assert trade.grad.tolist() == pytest.approx([4.76, 0.68, 0.0], abs=5e-3)

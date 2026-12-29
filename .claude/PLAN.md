@@ -11,11 +11,12 @@ What is being worked on and what comes next. Finished workstreams move to `.clau
 
 | Workstream | Status | Next step |
 |---|---|---|
-| [Hedging rebuild](#hedging-rebuild) | active | Decide how `test-hedge` picks the band target |
+| [Hedging rebuild](#hedging-rebuild) | active | SAC on the new P&L (optional) |
 | [Dividend-paying stocks](#dividend-paying-stocks) | backlog | Explain the theory to the user |
 | [Benchmark against fast American-put methods](#benchmark-against-fast-american-put-methods) | backlog | Explain the theory to the user |
 | [Longstaff-Schwartz](#longstaff-schwartz) | backlog | Check the Laguerre basis against the paper |
 | [Stochastic volatility](#stochastic-volatility) | backlog | Explain the theory to the user |
+| [Hedging a bag of options](#hedging-a-bag-of-options) | backlog | Explain the theory to the user |
 
 ## Active
 
@@ -37,11 +38,11 @@ The pipeline mirrors the tree surrogate's: generate a dataset, train, test. The 
 
 **The gate, after round 3.** Round 3's target was never learned ([B-046](BUGS.md#b-046-the-fee-trained-network-never-learns-its-target-output)). A larger `ρ` pays off a few hedge dates later, when a trade, and its fee, does not happen. The decision to trade is a hard comparison with no gradient, and the fee's straight-through gradient sits on the size of trades that do happen. So the gradient never sees a fee that an earlier decision avoided. Backpropagation already runs through the whole path, so the fix is to give that decision a gradient. A new `band_trade` function holds how a band trades, for the network and the band baselines alike. The decision is a straight-through gate, exact forward and with the slope of `σ(d / η)` backward, where `d` is the signed distance outside the band and `η` a width in shares. The fee is charged through the gate instead of through the trade's size. A fee saved 3 dates ahead then reaches `ρ` and the band's width through the held positions in between, and the P&L stays exact.
 
-**Stable training, after the gate check.** The gate check froze, and short step-level probes found why fee training freezes and collapses. A learned `w` lagged behind a loss falling by dollars per epoch and emptied the CVaR tail ([B-043](BUGS.md#b-043)). The start at the delta hedge was 30 times narrower than the best constant band. The gate's gradient compounded over held dates, directly and through the network's reading of its own position ([B-048](BUGS.md#b-048), [B-050](BUGS.md#b-050)). Single gradient spikes threw the network into heavy trading ([B-045](BUGS.md#b-045)). So `w` is each batch's quantile, the network starts at the tuned constant band, a held date passes the gradient on unchanged (the gate and the network both read the held position without a gradient), a spike guard skips or clips outliers, and every step is a full batch. The rate schedule, the fixed clip and the gate's decay are removed ([`docs/results/hedging-training.md`, Stable training under a fee](../docs/results/hedging-training.md#stable-training-under-a-fee-draft)).
+**Stable training, after the gate check.** The gate check froze, and short step-level probes found why fee training freezes and collapses. A learned `w` lagged behind a loss falling by dollars per epoch and emptied the CVaR tail ([B-043](BUGS.md#b-043)). The start at the delta hedge was 30 times narrower than the best constant band. The gate's gradient compounded over held dates, directly and through the network's reading of its own position ([B-048](BUGS.md#b-048), [B-050](BUGS.md#b-050)). Single gradient spikes threw the network into heavy trading ([B-045](BUGS.md#b-045)). So `w` is each batch's quantile, the network starts at the tuned constant band, a held date passes the gradient on unchanged (the gate and the network both read the held position without a gradient), a spike guard skips or clips outliers, and every step is a full batch. The rate schedule, the fixed clip and the gate's decay are removed ([`docs/results/hedging-rounds.md`, Stable training under a fee](../docs/results/hedging-rounds.md#stable-training-under-a-fee)).
 
 **What a good hedger means.** Beating Whalley-Wilmott is required, not enough. The hedger should have the best test CVaR of all hedgers at each cost it is trained for, by more than the paired bootstrap SE. Its mean P&L and std should be within 10% of the best band's, since a CVaR-trained hedger gives up a little of them for its tail. Its costs and trades should be no worse, and no bucket of the family should be clearly lost to it. Its seeds should agree, no run should collapse, and its behaviour should make sense: `ρ` high under a fee and low under proportional costs.
 
-**Docs while the model is built.** `docs/results/hedging-training.md` gets each change and result as it lands, complete but in draft wording. The hedging docs are rewritten together once the model is done (the last step).
+**Docs while the model is built.** `docs/results/hedging-training.md` explains the model as it is now. `docs/results/hedging-rounds.md` logs the experiments of rounds 3 to 6, and gets each new result as it lands. The README and `docs/RESULTS.md` give the final network's results.
 
 **Decided defaults.**
 - **Contracts.** `T` from 3 months to 1 year, `σ` from 15% to 30%, `r` from 2% to 6%, `S_0/K` from 0.9 to 1.1. A narrow family first, widened once training works. The ranges are dataset parameters, so widening means generating a new dataset.
@@ -82,15 +83,13 @@ The pipeline mirrors the tree surrogate's: generate a dataset, train, test. The 
 - [x] Analyse round 3
 - [x] Verify why the target is not learned
 - [x] Gate straight-through
-- [ ] Learned target by finite differences (fallback)
-  Only if the gate's gradient is too noisy. A single `ρ`, or one per maturity bucket, trained by central differences on the exact loss with common random numbers. A fixed `ρ` is the same with a zero rate. Also the reference the gate's gradient is compared with.
+- [x] Learned target by finite differences (fallback): not needed, the gate's gradient trains the target
 - [x] Find why fee training freezes and collapses
 - [x] Stable fee training
 - [x] Confirm the stable training
-  `notes/overnight_experiments.ps1`, one seed, 40 epochs, a constant `lr` of 1e-2, started at the tuned band: the fee with the gate at `η` = 0.01 and 0.1, the fee without the gate, and 1% alone. Pass: no zero-gradient or skipped step, the largest gradient norm under 100 times the median, no epoch after epoch 10 more than $0.5 above the run's best validation loss, and every fee run's best below round 3's 5.70. The results go to [`docs/results/hedging-training.md`, Stable training under a fee](../docs/results/hedging-training.md#stable-training-under-a-fee-draft). Ran 2026-12-14: the gate at `η` = 0.1, no gate and 1% pass. `η` = 0.01 has clean gradients but fails the late-stability check (swings of up to $0.8), so it is too narrow for round 4's `η` grid. The user closed the step on 2026-12-14 and dropped `η` = 0.01 from round 4.
+  `notes/overnight_experiments.ps1`, one seed, 40 epochs, a constant `lr` of 1e-2, started at the tuned band: the fee with the gate at `η` = 0.01 and 0.1, the fee without the gate, and 1% alone. Pass: no zero-gradient or skipped step, the largest gradient norm under 100 times the median, no epoch after epoch 10 more than $0.5 above the run's best validation loss, and every fee run's best below round 3's 5.70. The results go to [`docs/results/hedging-rounds.md`, Stable training under a fee](../docs/results/hedging-rounds.md#stable-training-under-a-fee). Ran 2026-12-14: the gate at `η` = 0.1, no gate and 1% pass. `η` = 0.01 has clean gradients but fails the late-stability check (swings of up to $0.8), so it is too narrow for round 4's `η` grid. The user closed the step on 2026-12-14 and dropped `η` = 0.01 from round 4.
 - [x] Widen the spike guard's clip to 10 medians
-- [ ] Per-bucket evaluation
-  Group the test paths by maturity, volatility and moneyness (e.g. 3 × 3 × 2 buckets) and score each hedger per bucket on CVaR, mean, std, costs and trades, so a family score cannot hide a weak region. Needed to judge a good hedger ([`docs/results/hedging-results.md`, Limits and open questions](../docs/results/hedging-results.md#limits-and-open-questions)).
+- [x] Per-bucket evaluation
 - [x] Round 4 experiments
 - [x] Round 5 experiments
 - [x] Remove the boundary input and the `ρ` cap setting
@@ -98,12 +97,10 @@ The pipeline mirrors the tree surrogate's: generate a dataset, train, test. The 
 - [x] Make the target and the gate always on, at $\eta$ = 0.3, and start $\rho$ from the costs
 - [x] Remove the code that loads older checkpoints
 - [x] Clean up the Deep Hedging code
-- [ ] Decide how `test-hedge` picks the band target
-  Tune the target with the width, or choose it from the costs, so the strongest band is always the one compared ([B-044](BUGS.md#b-044-fee-runs-scored-the-network-against-bands-that-trade-to-their-edge-only)). Discuss with the user before changing the code.
+- [x] Decide how `test-hedge` picks the band target
 - [ ] Experiments: SAC on the new P&L (optional)
   SAC retrained once on the new P&L, for one comparison, if time allows.
-- [ ] Rewrite the hedging docs once the model is done
-  `docs/results/hedging-training.md`, `docs/results/hedging-results.md` and the README rewritten together, in the house style, from the drafts written along the way: the redesign, the gate, rounds 3 to 5, and `docs/RESULTS.md`'s index entry. The README still says the network is not trained on the full banks.
+- [x] Rewrite the hedging docs once the model is done
 
 
 ## Backlog
@@ -148,6 +145,17 @@ The pipeline mirrors the tree surrogate's: generate a dataset, train, test. The 
   A call query becomes a put at `1 / m` (`z -> -z`) with `r` and `q` swapped, so the domain needs identical `r` and `q` ranges and a symmetric `z` range (widen [-3.5, 3] to [-3.5, 3.5]; the `m` cap (0.4, 2.5) already is). Premium target on Black-Scholes-Merton.
 - [ ] Price helper and evaluation for calls
   Map a call to the symmetric put and back (delta and gamma through the chain rule); `test-ml` scores calls against a call tree with `q`, per `|z|` bucket, plus `q = 0`, where the call must stay Black-Scholes.
+
+### Hedging a bag of options
+
+**Goal:** hedge several sold options on one stock together instead of one put per path. Their deltas partly offset, and one stock trade serves all of them, so costs should fall compared with hedging each one alone.
+
+**Done so far:** nothing.
+
+**Next:**
+- [ ] Explain the theory to the user before writing any code
+- [ ] Decide the design with the user
+  Which options make up a bag, what the network reads about them, how early exercise of one put changes the book, and the baseline to beat.
 
 ### Stochastic volatility
 

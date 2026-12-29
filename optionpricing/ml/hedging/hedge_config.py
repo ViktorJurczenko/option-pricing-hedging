@@ -16,9 +16,9 @@ DEPTH = 4
 WIDTH = 32  # 4 x 32, the network size of Imaki et al.'s band network
 ACTIVATION = "silu"  # any key of ACTIVATIONS trains the band
 EPOCHS = 50
-# ~200 paths in a 95% tail (docs/results/hedging-training.md, "Deep Hedging instead of SAC")
+# ~200 paths in a 95% tail (docs/results/hedging-training.md, "The risk: CVaR")
 BATCH_SIZE = 4096
-# the best of 1e-3, 3e-3 and 1e-2 on the full banks (docs/results/hedging-results.md, "Learning rates")
+# the best of 1e-3, 3e-3 and 1e-2 on the full banks (docs/results/hedging-rounds.md, "Learning rates")
 LR = 1e-2
 SEED = 42  # the repo's usual seed
 # Half-widths above this would overflow `expm1` when mapped to the network's logit, in shares. A band this wide

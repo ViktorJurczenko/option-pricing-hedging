@@ -5,7 +5,7 @@ import pytest
 
 from optionpricing.hedging.simulator import simulate_scenarios
 
-# The narrow family of docs/results/hedging-training.md ("The defaults"): 3 months (92 days) to 1 year.
+# The narrow family of docs/results/hedging-training.md ("The contracts"): 3 months (92 days) to 1 year.
 FAMILY = {
     "days_range": (92, 365),
     "sigma_range": (0.15, 0.30),

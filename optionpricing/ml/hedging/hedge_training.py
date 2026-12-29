@@ -5,8 +5,8 @@ The gradient flows through every hedge date of every path, so the objective is t
 After every epoch the network is scored on the validation bank by the same risk measure, computed exactly, and the
 best epoch is kept.
 
-Three choices keep training stable under a fixed fee, each explained in `docs/results/hedging-training.md`, "Stable
-training under a fee":
+Three choices keep training stable under a fixed fee, each explained in `docs/results/hedging-training.md`, "The
+training step":
 - the CVaR threshold is each batch's own quantile, so the tail is never empty (`_objective`);
 - the network starts at the best constant band, not at the delta hedge (`_initial_network`);
 - a guard skips or clips a gradient spike before Adam sees it (`spike_cap`).
@@ -31,8 +31,8 @@ from optionpricing.ml.hedging.hedge_dataset import HedgeDataset, hedge_bank, hed
 from optionpricing.ml.hedging.hedge_model import BandNetwork, fit_feature_stats, network_hedger
 
 # The target's start under a fixed fee, halfway from the edge to delta. Under a fee, starts from 0.1 to 0.85 all end
-# with a median ρ between 0.33 and 0.73 and the same tail (docs/results/hedging-training.md, "Round 5"). Without a
-# fee the start is the network's default, ρ = 0.006: at 1% and 0.1% alone the learned ρ is 0.007 to 0.011 at
+# with a median ρ between 0.33 and 0.73 and the same tail (docs/results/hedging-rounds.md, "Round 5"). Without a
+# fee the start is the network's default, ρ = 0.006: at 1% and 0.1% alone the learned ρ is 0.007 to 0.013 at
 # η = 0.3 ("Round 4").
 FEE_INIT_RHO = 0.5
 # The narrowest starting half-width, in shares: softplus(-5), the delta hedge to within 0.0067 shares. A tuned
@@ -40,12 +40,12 @@ FEE_INIT_RHO = 0.5
 MIN_HALF_WIDTH = math.log1p(math.exp(-5.0))
 
 # The spike guard. The thresholds are generous on purpose: they only need to catch a spike, which is 1,000 to
-# 1e16 times the usual norm (docs/results/hedging-training.md, "Stable training under a fee").
+# 1e16 times the usual norm (docs/results/hedging-rounds.md, "What froze, and why").
 GUARD_WINDOW = 50  # kept steps the median is taken over, about 4 epochs of the full banks
 GUARD_WARMUP = 20  # kept steps before clipping starts, so the median is not that of a handful of steps
 # The clip, in medians. An epoch's largest step reached 4.6 times the epoch's mean norm in the confirmation runs
-# (same doc, "The confirmation runs"), so a clip at 5 caught ordinary steps. 10 leaves them room, sits 100 times
-# below the smallest spike, and a step at the cap barely moves Adam's second moment (about 10%).
+# (docs/results/hedging-rounds.md, "The confirmation runs"), so a clip at 5 caught ordinary steps. 10 leaves them
+# room, sits 100 times below the smallest spike, and a step at the cap barely moves Adam's second moment (about 10%).
 GUARD_FACTOR = 10.0
 
 
@@ -132,7 +132,7 @@ def _initial_network(dataset: HedgeDataset, config: HedgeTrainConfig) -> tuple[B
     `dataset`'s statistics.
 
     Started at the delta hedge instead, a network under a fee first has to widen its band about 30 times, the phase
-    where it froze or overshot (docs/results/hedging-training.md, "Each fix and why it works").
+    where it froze or overshot (docs/results/hedging-rounds.md, "What froze, and why").
     """
     mean, std = fit_feature_stats(dataset, config.batch_size)
     half_width = config.init_half_width
