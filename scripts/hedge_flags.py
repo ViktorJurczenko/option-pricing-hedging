@@ -9,8 +9,9 @@ otherwise. Without a network the library defaults apply.
 from dataclasses import fields, replace
 from pathlib import Path
 
-from optionpricing.hedging.pnl import SETTLEMENTS, HedgeSettings
+from optionpricing.hedging.pnl import HedgeSettings
 from optionpricing.hedging.risk import RISK_MEASURES, RiskMeasure
+from optionpricing.ml.hedging.hedge_config import SETTLEMENT_NAMES, settlement_name
 
 # Where train-hedge saves the network and test-hedge loads it, and the banks they read.
 CHECKPOINT_PATH = "artifacts/checkpoints/hedge_network.pth"
@@ -62,9 +63,9 @@ def add_settings_arguments(parser, inherit: bool) -> None:
     )
     group.add_argument(
         "--settlement",
-        default=default(hedging.settlement),
-        choices=sorted(SETTLEMENTS),
-        help="How the exercised put is settled." + note(hedging.settlement),
+        default=default(settlement_name(hedging.settlement)),
+        choices=sorted(SETTLEMENT_NAMES),
+        help="How the exercised put is settled." + note(settlement_name(hedging.settlement)),
     )
     group.add_argument(
         "--proportional",
@@ -124,6 +125,8 @@ def resolve_settings(
         ValueError: as `HedgeSettings` and `RiskMeasure`, if the result is invalid.
     """
     hedging = {name: getattr(args, name) for name in HEDGING_FLAGS if getattr(args, name) is not None}
+    if "settlement" in hedging:  # the flag gives a name, the settings hold the function
+        hedging["settlement"] = SETTLEMENT_NAMES[hedging["settlement"]]
     risk = {field: getattr(args, flag) for flag, field in RISK_FLAGS.items() if getattr(args, flag) is not None}
     return replace(base_hedging, **hedging), replace(base_risk, **risk)
 
@@ -141,7 +144,7 @@ def describe_settings(hedging: HedgeSettings, risk: RiskMeasure) -> str:
     """The settings as one line, for a command's report."""
     fee = f", fee ${hedging.fixed:g} (kappa {hedging.kappa:g})" if hedging.fixed > 0 else ""
     return (
-        f"hedge every {hedging.rebalance_every} day(s), {hedging.settlement} settlement, "
+        f"hedge every {hedging.rebalance_every} day(s), {settlement_name(hedging.settlement)} settlement, "
         f"cost {hedging.proportional:.2%}{fee}, risk {describe_measure(risk)}"
     )
 

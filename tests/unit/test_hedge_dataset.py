@@ -154,7 +154,7 @@ def test_the_delta_hedge_trades_on_every_hedge_date(train, rebalance_every):
     # every day and is never 0 before tau, so each date is a trade, and padding adds none.
     outcome = hedge_bank(DELTA, train, HedgeSettings(rebalance_every=rebalance_every), batch_size=3)
     expected = torch.div(train.tau + rebalance_every - 1, rebalance_every, rounding_mode="floor")
-    assert torch.equal(outcome.trades, expected)
+    assert torch.equal(outcome.nb_trades, expected)
 
 
 def test_a_scenario_with_no_hedge_date_pads_with_zero_shares(banks, tmp_path):
@@ -165,7 +165,7 @@ def test_a_scenario_with_no_hedge_date_pads_with_zero_shares(banks, tmp_path):
     path = tmp_path / "hedge_train.npz"
     np.savez(path, **raw)
     outcome = hedge_bank(DELTA, HedgeDataset(path), HedgeSettings(), batch_size=1)
-    assert torch.all(outcome.positions[0] == 0) and outcome.trades[0] == 0
+    assert torch.all(outcome.positions[0] == 0) and outcome.nb_trades[0] == 0
 
 
 def test_hedge_batch_keeps_the_graph_and_hedge_bank_drops_it(train):

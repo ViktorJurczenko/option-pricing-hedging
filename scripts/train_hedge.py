@@ -9,7 +9,6 @@ from them, so the CLI and the library never drift apart. The banks come from
 import argparse
 import json
 import time
-from dataclasses import asdict
 from pathlib import Path
 
 from optionpricing.ml.hedging.hedge_config import HedgeTrainConfig
@@ -148,7 +147,7 @@ def run(args):
         Path(args.history_path).parent.mkdir(parents=True, exist_ok=True)
         with open(args.history_path, "w", encoding="utf-8") as file:
             # NaN is written as NaN, which json.load reads back
-            json.dump({"config": asdict(config), "best_epoch": report.best_epoch, "history": report.history}, file)
+            json.dump({"config": config.to_dict(), "best_epoch": report.best_epoch, "history": report.history}, file)
         print(f"History was saved as : {args.history_path}")
     print(f"Model was trained in : {(time.time() - start_time):.2f}s")
     print(f"Model was saved as : {args.checkpoint_path}")

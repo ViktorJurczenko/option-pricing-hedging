@@ -13,7 +13,7 @@ from pathlib import Path
 from optionpricing.hedging.baselines import BAND_TARGETS
 from optionpricing.hedging.risk import RiskMeasure
 from optionpricing.ml.hedging.hedge_baselines import BAND_WIDTHS, RISK_AVERSIONS
-from optionpricing.ml.hedging.hedge_config import BATCH_SIZE, HedgeTrainConfig
+from optionpricing.ml.hedging.hedge_config import BATCH_SIZE, HedgeTrainConfig, hedging_to_dict
 from optionpricing.ml.hedging.hedge_evaluation import BAND, WHALLEY_WILMOTT, EvalConfig, EvalReport, evaluate_hedgers
 from optionpricing.ml.hedging.hedge_model import BandNetwork
 from scripts.hedge_flags import (
@@ -168,7 +168,7 @@ def run(args):
     if args.report_path is not None:
         Path(args.report_path).parent.mkdir(parents=True, exist_ok=True)
         settings = {
-            "hedging": asdict(config.hedging),
+            "hedging": hedging_to_dict(config.hedging),
             "risk": asdict(config.risk),
             "band_target": config.band_target,
             "checkpoint": checkpoint,

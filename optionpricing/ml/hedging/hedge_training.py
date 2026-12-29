@@ -16,7 +16,7 @@ import math
 import os
 import statistics
 from collections import deque
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from typing import NamedTuple
 
 import torch
@@ -270,16 +270,18 @@ def train_hedging_model(
         valid_path (str | os.PathLike): the validation bank.
         config (HedgeTrainConfig): the run's settings.
         checkpoint_path (str | os.PathLike | None): where to save the best network each time it improves
-            (`BandNetwork.save`, with the config as `asdict` and the training bank's settings as extras). None saves
+            (`BandNetwork.save`, with the config as `to_dict` and the training bank's settings as extras). None saves
             nothing. The config is rebuilt with `HedgeTrainConfig.from_dict`.
 
     Returns:
         TrainReport: the best network and the history.
 
     Raises:
-        ValueError: if a bank is not a hedge bank, the banks do not belong together, or the validation score is
-            never finite.
+        ValueError: if a bank is not a hedge bank, the banks do not belong together, the validation score is never
+            finite, or a checkpoint is asked for and the config's settlement cannot be saved (`settlement_name`).
     """
+    # before any work: a config that cannot be saved fails here, not after the first epoch
+    saved_config = None if checkpoint_path is None else config.to_dict()
     train_data = HedgeDataset(train_path)
     valid_data = HedgeDataset(valid_path, reference=train_data.settings)
     model, half_width = _initial_network(train_data, config)
@@ -304,7 +306,7 @@ def train_hedging_model(
             best_score, best_epoch = entry["valid_score"], epoch
             best_state = {k: v.clone() for k, v in model.state_dict().items()}
             if checkpoint_path is not None:
-                model.save(checkpoint_path, config=asdict(config), bank_settings=train_data.settings)
+                model.save(checkpoint_path, config=saved_config, bank_settings=train_data.settings)
 
         postfix = {"train": f"{entry['train_loss']:.4f}", "valid": f"{entry['valid_score']:.4f}", "best": best_epoch}
         if stats.zero_grad_steps:

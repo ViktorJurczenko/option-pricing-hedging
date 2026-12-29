@@ -6,6 +6,7 @@ import pytest
 
 from optionpricing.hedging.pnl import HedgeSettings
 from optionpricing.hedging.risk import RiskMeasure
+from optionpricing.hedging.settlement import physical_settlement
 from scripts.hedge_flags import (
     add_settings_arguments,
     describe_measure,
@@ -14,7 +15,9 @@ from scripts.hedge_flags import (
     resolve_settings,
 )
 
-TRAINED_HEDGING = HedgeSettings(rebalance_every=5, settlement="physical", proportional=0.01, fixed=0.5, kappa=0.02)
+TRAINED_HEDGING = HedgeSettings(
+    rebalance_every=5, settlement=physical_settlement, proportional=0.01, fixed=0.5, kappa=0.02
+)
 TRAINED_RISK = RiskMeasure("entropic", alpha=0.9, lam=2.0)
 
 
@@ -40,7 +43,7 @@ def test_a_set_flag_replaces_only_its_own_field():
     hedging, risk = resolve_settings(
         parse(True, "--proportional", "0.001", "--risk", "cvar"), TRAINED_HEDGING, TRAINED_RISK
     )
-    assert hedging == HedgeSettings(5, "physical", 0.001, 0.5, 0.02)
+    assert hedging == HedgeSettings(5, physical_settlement, 0.001, 0.5, 0.02)
     assert risk == RiskMeasure("cvar", alpha=0.9, lam=2.0)  # --risk sets the measure's name
 
 

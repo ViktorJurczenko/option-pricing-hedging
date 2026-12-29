@@ -99,7 +99,7 @@ The environment of the SAC hedger. Its P&L has two known bugs ([B-037](../.claud
 | [hedge_dataset.py](../optionpricing/ml/hedging/hedge_dataset.py) | loads a bank, refuses banks that don't belong together, and hedges it (`Hedger`, `hedge_batch`, `hedge_bank`) | [hedging-training.md](results/hedging-training.md) |
 | [hedge_baselines.py](../optionpricing/ml/hedging/hedge_baselines.py) | the baselines on a bank: their features, the grids of the bands and `tune_baseline` | [hedging-rounds.md](results/hedging-rounds.md#first-evaluation) |
 | [hedge_model.py](../optionpricing/ml/hedging/hedge_model.py) | the no-transaction band network around the surrogate delta | [hedging-training.md](results/hedging-training.md#the-network) |
-| [hedge_config.py](../optionpricing/ml/hedging/hedge_config.py) | `HedgeTrainConfig`, the settings of a training run, and their defaults | [hedging-training.md](results/hedging-training.md#the-defaults) |
+| [hedge_config.py](../optionpricing/ml/hedging/hedge_config.py) | `HedgeTrainConfig`, the settings of a training run, their defaults, and how they are saved (a settlement function by its name) | [hedging-training.md](results/hedging-training.md#the-defaults) |
 | [hedge_training.py](../optionpricing/ml/hedging/hedge_training.py) | Deep Hedging training: minimize a risk measure of the P&L | [hedging-training.md](results/hedging-training.md#the-training-step) |
 | [hedge_evaluation.py](../optionpricing/ml/hedging/hedge_evaluation.py) | the network and every baseline scored on one test bank, the bands tuned on validation | [hedging-training.md](results/hedging-training.md) |
 | [legacy/](../optionpricing/ml/hedging/legacy) | the SAC agent: policy, critics, replay buffer, training loop | [hedging-rl.md](results/hedging-rl.md) |

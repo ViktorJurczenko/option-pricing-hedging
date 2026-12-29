@@ -17,6 +17,10 @@ A policy is any callable `policy(inputs, position) -> new_position`. `inputs` is
 `(nb_scenarios,)` shares held before the trade. What the features are is the caller's choice. This function
 only slices them, so a network, a delta hedge and no hedge all fit. A policy may also return a `trades.Trade`,
 whose indicator then carries the cost's gradient (`trades.py`).
+
+A settlement is any callable `settlement(spot, position, strike, proportional, fixed, kappa) -> Z`, such as
+`cash_settlement` and `physical_settlement`. `Z` has one value per scenario, shape `(nb_scenarios,)`. It is also
+called without the last three, to get the payoff before costs, so they must default to no cost.
 """
 
 import numbers
@@ -26,13 +30,12 @@ from dataclasses import dataclass
 import torch
 
 from optionpricing.hedging.costs import KAPPA, transaction_cost
-from optionpricing.hedging.settlement import cash_settlement, physical_settlement
+from optionpricing.hedging.settlement import cash_settlement
 from optionpricing.hedging.simulator import DAYS_PER_YEAR
 from optionpricing.hedging.trades import Trade
 
-SETTLEMENTS = {"cash": cash_settlement, "physical": physical_settlement}
-
 Policy = Callable[[torch.Tensor, torch.Tensor], torch.Tensor | Trade]
+Settlement = Callable[..., torch.Tensor]
 
 
 @dataclass(frozen=True)
@@ -44,7 +47,8 @@ class HedgeSettings:
 
     Attributes:
         rebalance_every (int): days between hedge dates, >= 1 (a numpy integer works too). 1 is daily.
-        settlement (str): `"cash"` or `"physical"`, see `settlement.py`.
+        settlement (Settlement): what ending the put costs the hedger, a function as in the module docstring. It is
+            `cash_settlement` or `physical_settlement` (`settlement.py`), or one of the caller's.
         proportional (float): cost rate on the dollars traded, >= 0.
         fixed (float): fee per trade, in dollars, >= 0.
         kappa (float | None): width in shares of the fee's straight-through gradient, > 0 (`costs.py`). It changes
@@ -52,30 +56,30 @@ class HedgeSettings:
             None is accepted without a fee, where it has no effect.
 
     Raises:
-        ValueError: for an unknown settlement, `rebalance_every` not an integer >= 1, a negative or non-finite
-            cost, an invalid `kappa`, or `fixed > 0` with `kappa` None.
+        ValueError: for a settlement that is not callable, `rebalance_every` not an integer >= 1, a negative or
+            non-finite cost, an invalid `kappa`, or `fixed > 0` with `kappa` None.
     """
 
     rebalance_every: int = 1  # daily, the project's default (docs/results/hedging-training.md, "The defaults")
-    settlement: str = "cash"
+    settlement: Settlement = cash_settlement
     proportional: float = 0.0
     fixed: float = 0.0
     kappa: float | None = KAPPA
 
     def __post_init__(self):
-        if self.settlement not in SETTLEMENTS:
-            raise ValueError(f"settlement must be one of {tuple(SETTLEMENTS)}, got {self.settlement!r}")
+        if not callable(self.settlement):
+            raise ValueError(f"settlement must be a function such as cash_settlement, got {self.settlement!r}")
         days = self.rebalance_every
         # bool is an Integral too, but True as a number of days is a mistake
         if isinstance(days, bool) or not isinstance(days, numbers.Integral) or days < 1:
             raise ValueError(f"rebalance_every must be an integer >= 1, got {days!r}")
         # transaction_cost checks the rates and kappa; a zero trade exercises the checks without a gradient
-        transaction_cost(0.0, 1.0, *self.costs)
+        transaction_cost(0.0, 1.0, *self.cost_args)
         if self.fixed > 0 and self.kappa is None:
             raise ValueError("kappa is needed when fixed > 0: it shapes the fee's gradient")
 
     @property
-    def costs(self) -> tuple[float, float, float | None]:
+    def cost_args(self) -> tuple[float, float, float | None]:
         """`(proportional, fixed, kappa)`, the cost arguments of `transaction_cost` and the settlements, in order."""
         return self.proportional, self.fixed, self.kappa
 
@@ -97,7 +101,7 @@ class HedgeOutcome:
     positions: torch.Tensor
 
     @property
-    def trades(self) -> torch.Tensor:
+    def nb_trades(self) -> torch.Tensor:
         """Number of hedge dates on which each scenario's position changed, shape `(nb_scenarios,)`, int64.
 
         Positions start at 0 before the first date and repeat after `τ`, so a change between columns is a trade.
@@ -168,11 +172,26 @@ def _rebalance(
         raise ValueError(f"policy must return a tensor of shape ({len(position)},), got {got}")
     new = torch.where(alive, proposed.to(position.dtype), position)
     if trade is None:
-        return new, transaction_cost(new - position, spot, *settings.costs)
+        return new, transaction_cost(new - position, spot, *settings.cost_args)
     if trade.planned.shape != position.shape or trade.indicator.shape != position.shape:
         raise ValueError(f"a Trade's fields must all have shape ({len(position)},)")
     made = torch.where(alive, trade.indicator.to(position.dtype), zero)
-    return new, transaction_cost(trade.planned.to(position.dtype), spot, *settings.costs, made)
+    return new, transaction_cost(trade.planned.to(position.dtype), spot, *settings.cost_args, made)
+
+
+def _settle(
+    settlement: Settlement, spot: torch.Tensor, position: torch.Tensor, strike: torch.Tensor, *cost_args
+) -> torch.Tensor:
+    """What `settlement` charges each scenario, shape `(nb_scenarios,)`.
+
+    The shape is checked because any other one would broadcast: a single number would be charged to every scenario
+    with no error.
+    """
+    settled = settlement(spot, position, strike, *cost_args)
+    if not isinstance(settled, torch.Tensor) or settled.shape != position.shape:
+        got = tuple(settled.shape) if isinstance(settled, torch.Tensor) else type(settled).__name__
+        raise ValueError(f"settlement must return a tensor of shape ({len(position)},), got {got}")
+    return settled
 
 
 def hedge_pnl(
@@ -212,8 +231,8 @@ def hedge_pnl(
         HedgeOutcome: the batch's P&L, costs and positions.
 
     Raises:
-        ValueError: if a shape does not match, `tau` is out of range, the policy returns the wrong shape, or
-            `strike` or a settlement price is not positive.
+        ValueError: if a shape does not match, `tau` is out of range, the policy or the settlement returns the
+            wrong shape, or `strike` or a settlement price is not positive.
     """
     inputs, spot, tau, premium, strike, rate = _check_scenarios(inputs, spot, tau, premium, strike, rate)
     nb_scenarios, n_days = spot.shape
@@ -240,11 +259,11 @@ def hedge_pnl(
 
     # Settlement at τ: the payoff owed to the holder plus the cost of closing the share position. The shares'
     # value is already in `gains`, so closing them changes the P&L only by that trade's cost.
-    settle = SETTLEMENTS[settings.settlement]
     rows = torch.arange(nb_scenarios, device=spot.device)  # with `tau`, picks each scenario's own day τ
     spot_tau, discount_tau = frozen[rows, tau], discount[rows, tau]
-    settled = settle(spot_tau, position, strike, *settings.costs)
-    payoff = settle(spot_tau, position, strike)  # the same settlement without costs, to split the costs out
+    settled = _settle(settings.settlement, spot_tau, position, strike, *settings.cost_args)
+    # The same settlement without costs, to split the costs out
+    payoff = _settle(settings.settlement, spot_tau, position, strike)
     pnl = premium + gains - costs - discount_tau * settled
     costs = costs + discount_tau * (settled - payoff)  # add the closing trade's cost to the reported costs
     stacked = torch.stack(positions, dim=1) if positions else spot.new_zeros((nb_scenarios, 0))

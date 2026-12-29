@@ -1,23 +1,41 @@
 """Tests for optionpricing.ml.hedging.hedge_config: a training run's settings and their rebuild from a checkpoint."""
 
+import json
 import math
 import re
-from dataclasses import asdict
 
 import pytest
 
 from optionpricing.hedging.pnl import HedgeSettings
 from optionpricing.hedging.risk import RiskMeasure
+from optionpricing.hedging.settlement import physical_settlement
 from optionpricing.ml.hedging.hedge_config import MAX_HALF_WIDTH, HedgeTrainConfig
 
-# HedgeTrainConfig.from_dict
+# HedgeTrainConfig.to_dict and from_dict
 
 
-def test_from_dict_rebuilds_a_config_with_its_nested_settings():
+def test_a_config_survives_a_json_file_with_its_nested_settings():
+    # json, because a checkpoint and a history file hold plain values only: a function would fail here
     cfg = HedgeTrainConfig(
-        hedging=HedgeSettings(rebalance_every=2, fixed=0.05, kappa=0.01), risk=RiskMeasure("entropic", lam=0.5)
+        hedging=HedgeSettings(rebalance_every=2, settlement=physical_settlement, fixed=0.05, kappa=0.01),
+        risk=RiskMeasure("entropic", lam=0.5),
     )
-    assert HedgeTrainConfig.from_dict(asdict(cfg)) == cfg
+    values = json.loads(json.dumps(cfg.to_dict()))
+    assert values["hedging"]["settlement"] == "physical"
+    assert HedgeTrainConfig.from_dict(values) == cfg
+
+
+def test_to_dict_refuses_a_settlement_without_a_name():
+    cfg = HedgeTrainConfig(hedging=HedgeSettings(settlement=lambda *args: args[0]))
+    with pytest.raises(ValueError, match="add it to SETTLEMENT_NAMES"):
+        cfg.to_dict()
+
+
+def test_from_dict_refuses_an_unknown_settlement_name():
+    values = HedgeTrainConfig().to_dict()
+    values["hedging"]["settlement"] = "swap"
+    with pytest.raises(ValueError, match="settlement must be one of"):
+        HedgeTrainConfig.from_dict(values)
 
 
 # Older configs: rounds 3 to 6 store learn_target, rounds 4 to 6 init_rho, round 3 init_logit and the w_lr of
@@ -33,7 +51,7 @@ def test_from_dict_rebuilds_a_config_with_its_nested_settings():
     ],
 )
 def test_from_dict_refuses_a_config_of_an_older_version(added, removed):
-    values = asdict(HedgeTrainConfig(lr=3e-3)) | added
+    values = HedgeTrainConfig(lr=3e-3).to_dict() | added
     for name in removed:
         del values[name]
     missing = sorted(removed)
@@ -54,7 +72,7 @@ def test_from_dict_refuses_a_config_of_an_older_version(added, removed):
 )
 def test_from_dict_refuses_nested_settings_of_an_older_version(part, change, message):
     # a removed key would otherwise be a bare TypeError from the nested dataclass
-    values = asdict(HedgeTrainConfig(lr=3e-3))
+    values = HedgeTrainConfig(lr=3e-3).to_dict()
     values[part] |= change
     with pytest.raises(ValueError, match=re.escape(message)):
         HedgeTrainConfig.from_dict(values)
@@ -63,7 +81,7 @@ def test_from_dict_refuses_nested_settings_of_an_older_version(part, change, mes
 @pytest.mark.parametrize(("part", "name"), [("hedging", "kappa"), ("risk", "alpha")])
 def test_from_dict_refuses_nested_settings_with_a_field_missing(part, name):
     # a missing key would otherwise take today's default without a word
-    values = asdict(HedgeTrainConfig(lr=3e-3))
+    values = HedgeTrainConfig(lr=3e-3).to_dict()
     del values[part][name]
     with pytest.raises(
         ValueError, match=re.escape(f"the config's {part} was saved by an older version (missing ['{name}']")
@@ -73,7 +91,7 @@ def test_from_dict_refuses_nested_settings_with_a_field_missing(part, name):
 
 def test_from_dict_refuses_a_config_without_the_gate():
     # the ungated runs of round 5 stored gate_width None: the hard decision is no longer an option
-    values = asdict(HedgeTrainConfig(lr=3e-3)) | {"gate_width": None}
+    values = HedgeTrainConfig(lr=3e-3).to_dict() | {"gate_width": None}
     with pytest.raises(ValueError, match="gate_width must be positive"):
         HedgeTrainConfig.from_dict(values)
 

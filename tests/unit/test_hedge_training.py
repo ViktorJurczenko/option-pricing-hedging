@@ -11,6 +11,7 @@ from optionpricing.hedging import baselines
 from optionpricing.hedging.baselines import band_hedge
 from optionpricing.hedging.pnl import HedgeOutcome, HedgeSettings
 from optionpricing.hedging.risk import RiskMeasure
+from optionpricing.hedging.settlement import physical_settlement
 from optionpricing.hedging.trades import band_trade
 from optionpricing.ml.hedging.hedge_baselines import BAND_WIDTHS, baseline_hedger
 from optionpricing.ml.hedging.hedge_config import HedgeTrainConfig
@@ -336,6 +337,22 @@ def test_the_checkpoint_holds_the_best_network_its_config_and_the_training_banks
     stored, settings = extra["bank_settings"], HedgeDataset(banks[0]).settings
     assert math.isnan(stored.pop("shift")) and math.isnan(settings.pop("shift"))  # no shift is stored as NaN
     assert stored == settings
+
+
+def test_a_settlement_without_a_name_trains_when_nothing_is_saved(banks):
+    def settlement(*args):
+        return physical_settlement(*args)
+
+    unnamed = train(banks, hedging=HedgeSettings(settlement=settlement, proportional=0.01))
+    named = train(banks, hedging=HedgeSettings(settlement=physical_settlement, proportional=0.01))
+    assert [h["valid_score"] for h in unnamed.history] == [h["valid_score"] for h in named.history]
+
+
+def test_a_config_that_cannot_be_saved_is_refused_before_the_banks_are_read(tmp_path):
+    # the banks do not exist, so reaching them would be a FileNotFoundError
+    missing = (tmp_path / "train.npz", tmp_path / "val.npz")
+    with pytest.raises(ValueError, match="add it to SETTLEMENT_NAMES"):
+        train(missing, checkpoint_path=tmp_path / "n.pth", hedging=HedgeSettings(settlement=lambda *args: args[0]))
 
 
 def test_a_batch_with_no_hedge_date_is_skipped(banks, tmp_path):

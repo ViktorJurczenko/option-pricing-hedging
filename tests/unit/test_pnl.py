@@ -54,13 +54,12 @@ def random_paths(n=6, n_days=9, seed=0):
     }
 
 
-def step_by_step_pnl(policy, data, rebalance_every, settlement, costs):
+def step_by_step_pnl(policy, data, rebalance_every, settle, costs):
     """Independent reference: a cash account that earns r day by day, booked in dollars and discounted at the end.
 
     Path by path in plain floats: the premium goes into cash, each trade is paid from cash with its cost, cash
     grows by e^{r / 365} every day, and at tau the shares are worth `position * S_tau` and settlement is paid.
     """
-    settle = {"cash": cash_settlement, "physical": physical_settlement}[settlement]
     out = []
     for i in range(len(data["tau"])):
         tau, r = int(data["tau"][i]), float(data["rate"][i])
@@ -92,7 +91,7 @@ def test_no_hedge_gives_premium_minus_discounted_payoff():
     assert torch.all(out.costs == 0)  # nothing traded, nothing to close
 
 
-@pytest.mark.parametrize("settlement", ["cash", "physical"])
+@pytest.mark.parametrize("settlement", [cash_settlement, physical_settlement])
 @pytest.mark.parametrize("rebalance_every", [1, 2, 3])
 def test_matches_a_cash_account_booked_step_by_step(settlement, rebalance_every):
     # rebalance_every 2 and 3 leave some tau between hedge dates, so the last interval is cut short at tau
@@ -169,8 +168,8 @@ def test_per_scenario_strike_and_rate_match_scenario_by_scenario_runs():
 
 def test_cash_and_physical_agree_without_costs():
     data = random_paths(seed=4)
-    cash = hedge(linear_policy, **data, settlement="cash")
-    physical = hedge(linear_policy, **data, settlement="physical")
+    cash = hedge(linear_policy, **data, settlement=cash_settlement)
+    physical = hedge(linear_policy, **data, settlement=physical_settlement)
     torch.testing.assert_close(cash.pnl, physical.pnl)
 
 
@@ -235,13 +234,26 @@ def test_nan_features_after_tau_leave_the_gradient_finite():
     assert torch.isfinite(out.pnl).all() and torch.isfinite(weight.grad).all()
 
 
+def test_a_settlement_of_the_callers_is_booked():
+    # A settlement that charges 1 dollar plus 0.5 of costs at tau: the P&L falls by both, discounted, and only the
+    # 0.5 is reported as a cost. Unhedged, so nothing else enters.
+    def flat_charge(spot, position, strike, proportional=0.0, fixed=0.0, kappa=None):
+        return torch.full_like(spot, 1.0 + 10 * fixed)
+
+    data = random_paths(seed=12)
+    out = hedge(no_hedge, **data, settlement=flat_charge, fixed=0.05, kappa=0.01)
+    discount = torch.exp(-data["rate"] * data["tau"] / DAYS_PER_YEAR)
+    torch.testing.assert_close(out.pnl, data["premium"] - 1.5 * discount)
+    torch.testing.assert_close(out.costs, 0.5 * discount)
+
+
 # invalid input
 
 
 @pytest.mark.parametrize(
     ("change", "message"),
     [
-        ({"settlement": "swap"}, "settlement must be one of"),
+        ({"settlement": "cash"}, "settlement must be a function"),
         ({"rebalance_every": 0}, "rebalance_every must be an integer >= 1"),
         ({"rebalance_every": 1.0}, "rebalance_every must be an integer >= 1"),
         ({"rebalance_every": True}, "rebalance_every must be an integer >= 1"),
@@ -269,13 +281,30 @@ def test_policy_returning_the_wrong_shape_raises():
         hedge(lambda x, p: x, **random_paths(seed=10))
 
 
+@pytest.mark.parametrize(
+    ("reshape", "got"),
+    [(torch.sum, r"\(\)"), (lambda z: z[:, None], r"\(6, 1\)"), (lambda z: z.tolist(), "list")],
+    ids=["one number", "a column", "not a tensor"],
+)
+@pytest.mark.parametrize("with_costs", [True, False])
+def test_a_settlement_returning_the_wrong_shape_raises(reshape, got, with_costs):
+    # One number would be charged to every scenario, and a column would turn the P&L into a (6, 6) matrix. The
+    # settlement is called with and without the cost arguments, and only one of the two calls is wrong here.
+    def settlement(spot, position, strike, *costs):
+        settled = cash_settlement(spot, position, strike, *costs)
+        return reshape(settled) if bool(costs) == with_costs else settled
+
+    with pytest.raises(ValueError, match=rf"settlement must return a tensor of shape \(6,\), got {got}"):
+        hedge(linear_policy, **random_paths(seed=11), settlement=settlement)
+
+
 # HedgeSettings
 
 
 @pytest.mark.parametrize(
     ("overrides", "match"),
     [
-        ({"settlement": "swap"}, "settlement must be one of"),
+        ({"settlement": "cash"}, "settlement must be a function"),
         ({"rebalance_every": 0}, "rebalance_every must be an integer >= 1"),
         ({"rebalance_every": 2.5}, "rebalance_every must be an integer >= 1"),
         ({"rebalance_every": True}, "rebalance_every must be an integer >= 1"),
@@ -309,20 +338,20 @@ def test_kappa_shapes_the_closing_trades_gradient_and_no_pnl():
         assert slope == pytest.approx(fee * math.exp(-held / kappa) / kappa, rel=1e-12)
 
 
-# HedgeOutcome.trades
+# HedgeOutcome.nb_trades
 
 
-def test_trades_count_the_dates_where_the_position_changed():
+def test_nb_trades_counts_the_dates_where_the_position_changed():
     # Scenario 0 trades in, holds, then trades: 2. Scenario 1 never leaves 0 shares: 0. Scenario 2 trades on its
     # first date, then repeats its position after its tau: 1.
     positions = torch.tensor([[-0.5, -0.5, -0.3], [0.0, 0.0, 0.0], [-0.2, -0.2, -0.2]], dtype=torch.float64)
     outcome = HedgeOutcome(pnl=torch.zeros(3), costs=torch.zeros(3), positions=positions)
-    assert outcome.trades.tolist() == [2, 0, 1]
+    assert outcome.nb_trades.tolist() == [2, 0, 1]
 
 
-def test_trades_of_a_hedge_with_no_date_are_zero():
+def test_nb_trades_of_a_hedge_with_no_date_is_zero():
     outcome = HedgeOutcome(pnl=torch.zeros(2), costs=torch.zeros(2), positions=torch.zeros((2, 0)))
-    assert outcome.trades.tolist() == [0, 0]
+    assert outcome.nb_trades.tolist() == [0, 0]
 
 
 # policies that return a Trade (a gated band, trades.py)
@@ -378,7 +407,7 @@ def test_the_gate_lets_a_fee_three_dates_ahead_reach_the_choice_that_risks_it():
     def slope(gate_width):
         rho = torch.tensor(0.5, dtype=torch.float64, requires_grad=True)
         outcome = hedge(band_policy(gate_width, rho), **drifting_centre(-0.355), **costs)
-        assert outcome.trades.item() == 1  # day 0 only, in both cases
+        assert outcome.nb_trades.item() == 1  # day 0 only, in both cases
         outcome.costs.sum().backward()
         return rho.grad.item()
 

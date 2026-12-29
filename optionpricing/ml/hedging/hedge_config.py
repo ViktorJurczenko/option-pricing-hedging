@@ -5,10 +5,11 @@
 """
 
 import math
-from dataclasses import dataclass, field, fields
+from dataclasses import asdict, dataclass, field, fields
 
-from optionpricing.hedging.pnl import HedgeSettings
+from optionpricing.hedging.pnl import HedgeSettings, Settlement
 from optionpricing.hedging.risk import RiskMeasure
+from optionpricing.hedging.settlement import cash_settlement, physical_settlement
 from optionpricing.ml.hedging.hedge_model import GATE_WIDTH
 from optionpricing.ml.surrogate.tree.tree_model import ACTIVATIONS
 
@@ -24,6 +25,29 @@ SEED = 42  # the repo's usual seed
 # Half-widths above this would overflow `expm1` when mapped to the network's logit, in shares. A band this wide
 # never trades at all, so no real start comes near it.
 MAX_HALF_WIDTH = 700.0
+# The settlements a checkpoint, a report or a flag can name. A file cannot hold a function, so it stores the name.
+SETTLEMENT_NAMES = {"cash": cash_settlement, "physical": physical_settlement}
+
+
+def settlement_name(settlement: Settlement) -> str:
+    """The name of a settlement function in `SETTLEMENT_NAMES`.
+
+    Raises:
+        ValueError: for a function without a name there. It can hedge, but not be saved.
+    """
+    for name, function in SETTLEMENT_NAMES.items():
+        if function is settlement:
+            return name
+    raise ValueError(f"{settlement!r} has no name to be saved under: add it to SETTLEMENT_NAMES")
+
+
+def hedging_to_dict(hedging: HedgeSettings) -> dict:
+    """The settings as plain values, for a checkpoint or a JSON file, with the settlement as its name.
+
+    Raises:
+        ValueError: as `settlement_name`.
+    """
+    return {**asdict(hedging), "settlement": settlement_name(hedging.settlement)}
 
 
 @dataclass(frozen=True)
@@ -79,21 +103,33 @@ class HedgeTrainConfig:
         if self.gate_width is None or not (self.gate_width > 0 and math.isfinite(self.gate_width)):
             raise ValueError(f"gate_width must be positive and finite, got {self.gate_width}")
 
+    def to_dict(self) -> dict:
+        """The config as plain values, for a checkpoint or a JSON file. `from_dict` rebuilds it.
+
+        Raises:
+            ValueError: as `settlement_name`, for a settlement that cannot be saved.
+        """
+        return {**asdict(self), "hedging": hedging_to_dict(self.hedging)}
+
     @classmethod
     def from_dict(cls, values: dict) -> "HedgeTrainConfig":
-        """Rebuild a config from `dataclasses.asdict(config)`, as a checkpoint stores it.
+        """Rebuild a config from `to_dict`, as a checkpoint stores it.
 
         A config whose fields are not exactly the current ones was saved by another version. It is refused rather
         than filled in with today's defaults, which may not be what it trained with.
 
         Raises:
-            ValueError: for a missing or an unknown field, in the config or in its `hedging` and `risk`, and as the
-                constructors for an invalid value.
+            ValueError: for a missing or an unknown field, in the config or in its `hedging` and `risk`, for an unknown
+                settlement name, and as the constructors for an invalid value.
         """
         _check_fields(cls, values, "config")
         _check_fields(HedgeSettings, values["hedging"], "config's hedging")
         _check_fields(RiskMeasure, values["risk"], "config's risk")
-        return cls(**{**values, "hedging": HedgeSettings(**values["hedging"]), "risk": RiskMeasure(**values["risk"])})
+        name = values["hedging"]["settlement"]
+        if name not in SETTLEMENT_NAMES:
+            raise ValueError(f"settlement must be one of {tuple(SETTLEMENT_NAMES)}, got {name!r}")
+        hedging = HedgeSettings(**{**values["hedging"], "settlement": SETTLEMENT_NAMES[name]})
+        return cls(**{**values, "hedging": hedging, "risk": RiskMeasure(**values["risk"])})
 
 
 def _check_fields(kind: type, values: dict, label: str) -> None:

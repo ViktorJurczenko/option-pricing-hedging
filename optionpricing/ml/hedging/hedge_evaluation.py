@@ -116,7 +116,7 @@ def summarize(outcome: HedgeOutcome, risk: RiskMeasure) -> dict[str, float]:
         - `std_pnl`, the population standard deviation (`variance` of `risk.py`, square-rooted).
         - `cvar`: `cvar(pnl, alpha)`, on the P&L scale (higher is better).
         - `entropic`: `entropic(pnl, lam)`, a loss (lower is better).
-        - `mean_costs` and `mean_trades` (`HedgeOutcome.trades`), per scenario.
+        - `mean_costs` and `mean_trades` (`HedgeOutcome.nb_trades`), per scenario.
     """
     pnl = outcome.pnl
     std = float(variance(pnl).sqrt())
@@ -127,7 +127,7 @@ def summarize(outcome: HedgeOutcome, risk: RiskMeasure) -> dict[str, float]:
         "cvar": float(cvar(pnl, risk.alpha)),
         "entropic": float(entropic(pnl, risk.lam)),
         "mean_costs": float(outcome.costs.mean()),
-        "mean_trades": float(outcome.trades.to(pnl.dtype).mean()),
+        "mean_trades": float(outcome.nb_trades.to(pnl.dtype).mean()),
     }
 
 

@@ -9,6 +9,7 @@ import pytest
 
 from optionpricing.hedging.pnl import HedgeSettings
 from optionpricing.hedging.risk import RiskMeasure
+from optionpricing.hedging.settlement import physical_settlement
 from optionpricing.ml.hedging.hedge_config import HedgeTrainConfig
 from optionpricing.ml.hedging.hedge_evaluation import BAND, NETWORK, WHALLEY_WILMOTT, EvalConfig
 from optionpricing.ml.hedging.hedge_training import TrainReport
@@ -70,7 +71,7 @@ NON_DEFAULT_CONFIG = HedgeTrainConfig(
     init_half_width=0.05,
     activation="tanh",
     gate_width=0.01,
-    hedging=HedgeSettings(rebalance_every=5, settlement="physical", proportional=0.01, fixed=0.5, kappa=0.02),
+    hedging=HedgeSettings(rebalance_every=5, settlement=physical_settlement, proportional=0.01, fixed=0.5, kappa=0.02),
     risk=RiskMeasure("entropic", alpha=0.9, lam=2.0),
     epochs=3,
     batch_size=64,

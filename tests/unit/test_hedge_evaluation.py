@@ -73,7 +73,7 @@ def test_no_hedge_pnl_is_the_premium_minus_the_discounted_payoff(banks):
     expected = batch["premium"] - torch.exp(-batch["rate"] * years) * (test.strike - spot_tau).clamp_min(0)
     outcome = book(no_hedge, test, config())
     torch.testing.assert_close(outcome.pnl, expected, rtol=0, atol=1e-9)
-    assert torch.all(outcome.costs == 0) and torch.all(outcome.trades == 0)
+    assert torch.all(outcome.costs == 0) and torch.all(outcome.nb_trades == 0)
 
 
 def test_a_band_wider_than_any_delta_never_trades(banks):
@@ -82,7 +82,7 @@ def test_a_band_wider_than_any_delta_never_trades(banks):
     test = bank(banks["test"])
     cfg = config(proportional=0.01)
     wide, none = book(band_hedge(2.0), test, cfg), book(no_hedge, test, cfg)
-    assert torch.all(wide.trades == 0)
+    assert torch.all(wide.nb_trades == 0)
     torch.testing.assert_close(wide.pnl, none.pnl, rtol=0, atol=0)
 
 
