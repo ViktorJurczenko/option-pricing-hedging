@@ -49,14 +49,14 @@ A small neural network that hedges a sold American put under trading costs, trai
 
 | Cost | Whalley-Wilmott, 95% CVaR ($) | Network, 95% CVaR ($) | Tail loss saved |
 |---|---|---|---|
-| 0.005% and a 0.1-cent fee (realistic, one seed) | -1.13 | **-1.03** | 9% |
+| 0.005% and a 0.1-cent fee (realistic) | -1.13 | **-1.03** | 9% |
 | 0.1% | -1.55 | **-1.32** | 15% |
 | 1% | -4.61 | **-3.66** | 21% |
 | 1% and a 5-cent fee per trade | -6.33 | **-4.70** | 26% |
 
-Protocol: one contract per path (`T` 3 months to 1 year, `σ` 15-30%, `r` 2-6%, `S_0/K` 0.9-1.1), test bank seed 3, bands tuned on CVaR on a validation bank of 10,000 paths (seed 2). The network's scores are means over 4 training seeds, except the realistic row, which is one seed. P&L in dollars at K = 100, higher is better.
+Protocol: one contract per path (`T` 3 months to 1 year, `σ` 15-30%, `r` 2-6%, `S_0/K` 0.9-1.1), test bank seed 3, bands tuned on CVaR on a validation bank of 10,000 paths (seed 2). The network's scores are means over 4 training seeds. P&L in dollars at K = 100, higher is better.
 
-The network has the best tail at every cost. With the 5-cent fee it also has the best mean P&L, and trades least. At 1% it pays about 6.5 cents more in costs per path than the band for its milder tail.
+The network has the best tail at every cost. With the 5-cent fee it also has the best mean P&L, and trades least. At 1% it pays about 6.5 cents more in costs per path than the band for its milder tail. On two fresh sets of 20,000 paths, the lead stays within about one percentage point of the test paths' ([Fresh paths](results/hedging-training.md#fresh-paths)).
 
 Results and discussion: [README](../README.md#deep-hedging-a-hedger-trained-through-its-pl). How the model is built: [hedging-training.md](results/hedging-training.md). The experiments: [hedging-rounds.md](results/hedging-rounds.md).
 

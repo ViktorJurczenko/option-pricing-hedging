@@ -498,18 +498,33 @@ CVaR and P&L: higher is better. Std, costs and trades: lower is better. The netw
 
 ### Realistic costs
 
-At $\varepsilon$ = 0.005% and $f$ = 0.1 cents, closer to what a liquid stock costs, the network still has the best tail. Measured 2026-12-29 with the default settings, on the same banks, with one training seed. Each band trades to delta, which scored better than its edge.
+At $\varepsilon$ = 0.005% and $f$ = 0.1 cents, closer to what a liquid stock costs, the network still has the best tail. Measured 2026-12-29 with the default settings, on the same banks, with 4 training seeds. Each band trades to delta, which scored better than its edge.
 
 | Hedger | CVaR 95% ($) | Mean P&L ($) | Std of P&L ($) | Costs ($) | Trades per path |
 |---|---|---|---|---|---|
 | Delta, daily | −1.195 | −0.209 | **0.414** | 0.216 | 191.5 |
 | Fixed band | −1.126 | −0.120 | 0.422 | 0.125 | **101.7** |
 | Whalley-Wilmott | −1.131 | −0.120 | 0.423 | 0.126 | 103.2 |
-| **Network** | **−1.029** | **−0.117** | 0.466 | 0.125 | 105.6 |
+| **Network** | **−1.030** | **−0.119** | 0.465 | 0.127 | 107.3 |
 
-The network's lead over the fixed band is 9.7 cents of CVaR, with a standard error of 0.8 cents (paired bootstrap on the test paths, which does not cover the variation between seeds). The gate width and $\kappa$ were chosen at higher costs and not tuned again here.
+The network's row is the mean over the seeds. Their CVaRs run from −1.029 to −1.031, a standard deviation of 0.13 cents. The network's lead over the fixed band is 9.7 cents of CVaR, with a standard error of 0.8 cents (paired bootstrap on the test paths). So the choice of seed matters far less than the choice of test paths. The gate width and $\kappa$ were chosen at higher costs and not tuned again here.
 
 The full table, with every gate width and the 0.1% cost, is in [Round 4, Test results](hedging-rounds.md#test-results). The [stability of each run](hedging-rounds.md#stability) is just below it.
+
+### Fresh paths
+
+Some design choices, such as the gate and its width, were compared on the test bank. That could favour the network on those very paths. So I scored the four shipped networks on two new test banks of 20,000 paths, drawn after every choice was made. The lead is how much smaller the network's CVaR loss is than that of the better band on the same bank.
+
+| Cost | Lead, test bank (seed 3) | Lead, fresh bank (seed 101) | Lead, fresh bank (seed 102) |
+|---|---|---|---|
+| 0.005% and a 0.1-cent fee | 8.7% | 7.8% | 8.4% |
+| 0.1% | 14.9% | 14.3% | 14.0% |
+| 1% | 20.6% | 20.9% | 20.7% |
+| 1% and a 5-cent fee | 25.7% | 25.4% | 26.7% |
+
+Measured 2026-12-29 with training seed 1 of each cost. The bands keep the values tuned on the validation bank.
+
+**The lead is not an artefact of the test bank.** It moves by at most about one percentage point, in both directions. The fresh banks come from the same simulator, with a constant volatility and rate, so this says nothing about a market that behaves differently.
 
 ## Limits
 
@@ -603,3 +618,11 @@ python main.py test-hedge  --test_path $D/hedge_test.npz --valid_path $D/hedge_v
 For the [realistic costs](#realistic-costs), use `--proportional 0.00005 --fixed 0.001` for both commands, and narrower bands in the test: `--band_widths 0 0.0025 0.005 0.0075 0.01 0.0125 0.015 0.02 0.025 0.03 0.04 0.05 0.075 0.1 --risk_aversions 0.1 0.3 0.5 1.0 2.0 5.0 10.0 20.0 50.0`. The run of 2026-12-29 used longer grids. These shorter ones hold the same best bands and give the same scores.
 
 At the 1% cost, test without the `--band_widths` and `--risk_aversions` flags. The default grids hold the best band there.
+
+For the [fresh paths](#fresh-paths), generate a bank with another seed, then pass it to `test-hedge` as `--test_path`, with a shipped network and the band grids of its cost. At 0.1%, the grids of the fee command need the half-width 0.015 added. The commands below are for the 1% cost.
+
+```
+F=artifacts/data/fresh101
+python -m optionpricing.ml.hedging.generate_hedge_dataset --split test --n_contracts 20000 --seed 101 --output_dir $F   # ~2.3 min
+python main.py test-hedge --test_path $F/hedge_test.npz --valid_path $D/hedge_val.npz --checkpoint_path artifacts/checkpoints/hedge_network_cost1pct.pth
+```

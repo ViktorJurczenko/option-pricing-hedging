@@ -37,7 +37,7 @@ below gives the command, or the function call, that produces it.
   360-510× faster than the tree it learned from. Its mean error is $0.0004
   at $K$ = 100 (0.43 bp of implied volatility) against an independent, finer
   tree. Every design choice was picked by seeded ablations.
-- **Tested.** 1537 tests (unit, integration, CLI smoke tests), plus a
+- **Tested.** 1548 tests (unit, integration, CLI smoke tests), plus a
   mutation check on the surrogate's evaluation code.
 
 ## Methods and references
@@ -379,16 +379,15 @@ choice was tested against its alternatives:
 
 **Results.** Every hedger is scored on the same 20,000 test paths, with
 contracts of 3 months to 1 year, $\sigma$ 15-30%, $r$ 2-6% and $S_0/K$ 0.9-1.1.
-The network's rows are means over 4 training seeds, except at the realistic
-cost, where one seed was trained. Each band has one parameter, tuned on 10,000
-other paths. Whalley-Wilmott is a formula for the band's width. Amounts are in
-dollars at $K$ = 100.
+The network's rows are means over 4 training seeds. Each band has one
+parameter, tuned on 10,000 other paths. Whalley-Wilmott is a formula for the
+band's width. Amounts are in dollars at $K$ = 100.
 
 | Cost | Hedger | 95% CVaR ($) | Mean P&L ($) | Std P&L ($) | Costs ($) | Trades per path |
 |---|---|---|---|---|---|---|
 | 0.005% and a 0.1-cent fee (realistic) | Delta, daily | -1.20 | -0.21 | **0.41** | 0.22 | 191 |
 | | Whalley-Wilmott band | -1.13 | -0.12 | 0.42 | 0.13 | **103** |
-| | **Network** | **-1.03** | -0.12 | 0.47 | 0.13 | 106 |
+| | **Network** | **-1.03** | -0.12 | 0.47 | 0.13 | 107 |
 | 0.1% | Delta, daily | -1.72 | -0.51 | **0.47** | 0.51 | 191 |
 | | Whalley-Wilmott band | -1.55 | -0.32 | 0.50 | **0.32** | 115 |
 | | **Network** | **-1.32** | **-0.31** | 0.52 | **0.32** | **105** |
@@ -414,8 +413,7 @@ easy to see.
   is -$1.03 for the network and -$1.13 for each of the two bands. That is a tail loss
   9% smaller than the bands', a lead of 12 standard errors on the test paths. The mean P&L and the
   costs are the same as the bands' to the cent. The margin is small because
-  costs are small: even delta hedging every day is only $0.17 behind. This is
-  one training seed.
+  costs are small: even delta hedging every day is only $0.17 behind.
 - **With the 5-cent fee, it wins on every column.** It learned to trade less often
   and to go further toward delta each time, so that each fee buys a longer
   rest.
@@ -428,6 +426,24 @@ easy to see.
   maturity, volatility and starting price, the test paths form 18 groups. The
   network beats the bands in all of them. The split was not run at the
   realistic cost.
+- **The lead holds on fresh paths.** I compared some design choices on the
+  test paths, which could have flattered the network. So I scored the four
+  trained hedgers again on two new sets of 20,000 paths, drawn after every
+  choice was made. The table gives how much smaller the network's CVaR loss is
+  than that of the better of the two bands.
+
+| Cost | Test paths | Fresh paths, seed 101 | Fresh paths, seed 102 |
+|---|---|---|---|
+| 0.005% and a 0.1-cent fee (realistic) | 8.7% | 7.8% | 8.4% |
+| 0.1% | 14.9% | 14.3% | 14.0% |
+| 1% | 20.6% | 20.9% | 20.7% |
+| 1% and a 5-cent fee | 25.7% | 25.4% | 26.7% |
+
+These are the networks in the repository, training seed 1 of each cost,
+measured 2026-12-29. The fresh paths come from the same simulator, so they rule
+out luck with the test paths but do not test the model on a real market. The
+commands are in
+[Reproducing the runs](docs/results/hedging-training.md#reproducing-the-runs).
 
 **Known limitations.**
 - **Volatility and rate are constant.** Each path keeps the same volatility
@@ -515,7 +531,7 @@ python -m pytest tests/                            # everything
 python -m tests.mutation.tree_evaluation_mutants   # the evaluation's tests must catch 14 planted bugs
 ```
 
-1537 tests (2026-12-29, `pytest --collect-only -q`). The 1428 unit tests
+1548 tests (2026-12-29, `pytest --collect-only -q`). The 1439 unit tests
 cover the closed-form formulas, basis-function derivatives against finite
 differences, the batch tree against hand-worked trees, the surrogate's
 dataset, model, pricer, training and evaluation, the hedging environment's

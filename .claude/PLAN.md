@@ -101,6 +101,8 @@ The pipeline mirrors the tree surrogate's: generate a dataset, train, test. The 
 - [ ] Experiments: SAC on the new P&L (optional)
   SAC retrained once on the new P&L, for one comparison, if time allows.
 - [x] Rewrite the hedging docs once the model is done
+- [x] Three more seeds at the realistic cost, and a check on fresh paths
+- [x] Take the settlement as a function, like the policy
 
 
 ## Backlog

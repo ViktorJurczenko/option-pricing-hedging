@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "optionpricing"
 version = "0.1.0"
-description = "Option pricing (Black-Scholes, Monte-Carlo, binomial trees, Longstaff-Schwartz, an MLP surrogate) and RL delta hedging"
+description = "Option pricing (Black-Scholes, Monte-Carlo, binomial trees, Longstaff-Schwartz, an MLP surrogate) and Deep Hedging of American puts"
 requires-python = ">=3.13"
 dynamic = ["dependencies"]
 

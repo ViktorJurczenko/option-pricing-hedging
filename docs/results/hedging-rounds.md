@@ -281,6 +281,7 @@ Each round has a folder in `artifacts/runs/hedging/`, which is not in the reposi
 | Round 4 | `2026-12-19_round4` | about 8 h |
 | Round 5 | `2026-12-19_round5` | about 6.5 h |
 | Round 6 | `2026-12-21_round6` | about 3.5 h |
-| Realistic costs, in [hedging-training.md](hedging-training.md#realistic-costs) | `2026-12-29_realistic` | not recorded |
+| Realistic costs, in [hedging-training.md](hedging-training.md#realistic-costs) | `2026-12-29_realistic` | about 35 min for seeds 2 to 4, trained in parallel |
+| Fresh paths, in [hedging-training.md](hedging-training.md#fresh-paths) | `2026-12-29_fresh-paths` | about 10 min |
 
 The first checks were one-off runs, and their outputs were not kept. The commands for the default network are in [hedging-training.md, Reproducing the runs](hedging-training.md#reproducing-the-runs). Rounds 1 to 3 need the code of their time, commit `20f7a85`.
