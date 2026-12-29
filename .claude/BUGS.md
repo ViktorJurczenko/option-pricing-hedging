@@ -38,7 +38,7 @@ Open and deferred issues first, then newest first.
 | [B-050](#b-050) | A gated fee run's gradient overflowed through the network's own position input | Hedging and RL | fixed | 2026-12-14 |
 | [B-049](#b-049) | Every training epoch ended on a small, noisy batch | Hedging and RL | fixed | 2026-12-14 |
 | [B-048](#b-048) | The trade gate's gradient explodes over held dates | Hedging and RL | fixed | 2026-12-14 |
-| [B-044](#b-044) | Fee runs scored the network against bands that trade to their edge only | Hedging and RL | open | 2026-11-27 |
+| [B-044](#b-044) | Fee runs scored the network against bands that trade to their edge only | Hedging and RL | fixed | 2026-11-27 |
 | [B-043](#b-043) | Fee-trained hedging networks freeze with zero gradient | Hedging and RL | fixed | 2026-11-27 |
 | [B-042](#b-042) | generate_hedge_dataset crashed at start with WinError 1450 | Hedging and RL | deferred | 2026-11-17 |
 | [B-041](#b-041) | train-hedge-legacy passed the path count as the value function's step count | Hedging and RL | fixed | 2026-11-15 |
@@ -1071,15 +1071,17 @@ On 2026-12-14 a short probe reproduced a collapse in 4 epochs instead of 20 to 3
 
 ### B-044 Fee runs scored the network against bands that trade to their edge only
 
-Status: open · Found: 2026-11-27 · Files: `optionpricing/ml/hedging/hedge_evaluation.py`, `scripts/test_hedge.py`
+Status: fixed · Found: 2026-11-27 · Files: `optionpricing/ml/hedging/hedge_evaluation.py`, `scripts/test_hedge.py`
 
 **Symptom:** the 20 fee runs of `artifacts/runs/hedging/2026-11-19_round2` (a $0.05 fee on top of 1%) were scored by `test-hedge` with its default `--band_target edge`. Against those bands the best networks ($\kappa$ = 0.003) led Whalley-Wilmott by +1.49 on average, in CVaR 95% dollars. Rescored with `--band_target delta` and wider grids, Whalley-Wilmott goes from −7.71 to −6.33, and the lead falls to +0.11. Every other $\kappa$ falls behind it.
 
 **Root cause:** not a code error but a wrong default for this experiment. A band that trades to its edge leaves the position on the edge, so under a fixed fee the next small move pays another full fee. Trading to delta buys the most slack per fee. The legacy measurements had already found delta the better target under fixed fees (`docs/results/hedging-costs.md`), but the run script kept the default.
 
-**Impact:** any fee result scored with edge bands overstates the network's lead. No such number was written up. The proportional-cost results use edge bands, which suit proportional costs, but that has not been checked on the current banks.
+**Impact:** the round 2 results at 1% and a $0.05 fee, scored with edge bands, overstated the network's lead. No such number was written up. The proportional-cost results use edge bands, which suit proportional costs.
 
-**Status:** open. `notes/overnight_experiments.ps1` now scores every fee network against both targets, and the fee reports have `_delta` twins. The open choice is whether `test-hedge` should tune the target too, or pick it from the costs, so the strongest band is always the one compared.
+**Fix:** when `--band_target` is not given, `EvalConfig` picks it from the costs: delta under a fixed fee, else the edge (`hedge_evaluation.py`, `scripts/test_hedge.py`). The proportional-cost choice is now checked on the current banks (round 4, seed 1, test CVaR 95% of Whalley-Wilmott): the edge scores −1.545 at 0.1% and −4.613 at 1%, delta −1.667 and −5.683. Under 1% and a $0.05 fee delta scores −6.330, the edge −7.690. The rule is a rule of thumb. When the fee is small next to the proportional cost, the edge is the better target: under 1% and a $0.005 fee it scores −4.920 and delta −5.774, so score both there with `--band_target`. The default width grid is a separate limit: at small costs or with a fee it may not hold the best band, and `test-hedge` says so when the best value is on its edge.
+
+**Regression test:** `test_the_default_band_target_follows_the_fee`, which fails if the fix is removed.
 
 <a id="b-043"></a>
 

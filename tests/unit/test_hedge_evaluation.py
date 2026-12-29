@@ -169,6 +169,25 @@ def test_banks_that_share_their_paths_are_refused(banks):
 
 
 @pytest.mark.parametrize(
+    ("hedging", "target"),
+    [
+        (HedgeSettings(), "edge"),
+        (HedgeSettings(proportional=0.01), "edge"),
+        (HedgeSettings(fixed=0.05, kappa=0.003), "delta"),
+        (HedgeSettings(proportional=0.01, fixed=0.05, kappa=0.003), "delta"),
+    ],
+)
+def test_the_default_band_target_follows_the_fee(hedging, target):
+    # B-044: fee runs were scored against bands trading to their edge, which overstated the network's lead
+    assert EvalConfig(hedging=hedging).band_target == target
+
+
+def test_a_given_band_target_overrides_the_fee_rule():
+    assert EvalConfig(band_target="delta").band_target == "delta"
+    assert EvalConfig(hedging=HedgeSettings(fixed=0.05, kappa=0.003), band_target="edge").band_target == "edge"
+
+
+@pytest.mark.parametrize(
     ("overrides", "match"),
     [
         ({"band_target": "middle"}, "band_target must be one of"),

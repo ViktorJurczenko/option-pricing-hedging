@@ -67,9 +67,9 @@ def add_arguments(parser):
     )
     group.add_argument(
         "--band_target",
-        default="edge",
+        default=None,
         choices=BAND_TARGETS,
-        help="Where both bands trade to when the position leaves the band: its edge, or delta.",
+        help="Where both bands trade to outside the band: its edge, or delta. Default: delta with a fee, else edge.",
     )
     parser.add_argument(
         "--batch_size", default=BATCH_SIZE, type=int, help="Scenarios hedged at a time (speed and memory only)."
@@ -159,6 +159,7 @@ def run(args):
     print(f"Testing on {describe_settings(config.hedging, config.risk)}")
     if trained is not None and (trained.hedging, trained.risk) != (config.hedging, config.risk):
         print(f"  the network was trained on {describe_settings(trained.hedging, trained.risk)}")
+    print(f"  both bands trade to {'delta' if config.band_target == 'delta' else 'their edge'}")
 
     report = evaluate_hedgers(args.test_path, args.valid_path, checkpoint, config)
     print(format_report(report, config.risk))
@@ -166,7 +167,12 @@ def run(args):
         print(line)
     if args.report_path is not None:
         Path(args.report_path).parent.mkdir(parents=True, exist_ok=True)
-        settings = {"hedging": asdict(config.hedging), "risk": asdict(config.risk), "checkpoint": checkpoint}
+        settings = {
+            "hedging": asdict(config.hedging),
+            "risk": asdict(config.risk),
+            "band_target": config.band_target,
+            "checkpoint": checkpoint,
+        }
         with open(args.report_path, "w", encoding="utf-8") as file:
             json.dump({"settings": settings, "metrics": report.metrics, "tuned": report.tuned}, file, indent=2)
         print(f"Report was saved as : {args.report_path}")

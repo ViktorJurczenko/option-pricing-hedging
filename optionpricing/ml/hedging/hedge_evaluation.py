@@ -53,7 +53,9 @@ class EvalConfig:
             comparison. Its `alpha` and `lam` also set the reported CVaR and entropic risk.
         band_widths: half-widths tried for `band`, in shares (`BAND_WIDTHS` by default).
         risk_aversions: `γ` tried for `whalley-wilmott`, in 1/dollars (`RISK_AVERSIONS` by default).
-        band_target: `"edge"` or `"delta"`, where both bands trade to outside the band.
+        band_target: `"edge"` or `"delta"`, where both bands trade to outside the band. None picks by the costs:
+            delta under a fixed fee, else the edge. A rule of thumb: when the fee is small next to the proportional
+            cost, the edge can score better, so try both (.claude/BUGS.md, B-044).
         batch_size: scenarios hedged at a time. It only affects speed and memory.
 
     Raises:
@@ -65,10 +67,12 @@ class EvalConfig:
     risk: RiskMeasure = field(default_factory=RiskMeasure)
     band_widths: tuple[float, ...] = BAND_WIDTHS
     risk_aversions: tuple[float, ...] = RISK_AVERSIONS
-    band_target: str = "edge"
+    band_target: str | None = None
     batch_size: int = BATCH_SIZE  # the training's default; here it only affects speed and memory
 
     def __post_init__(self):
+        if self.band_target is None:
+            object.__setattr__(self, "band_target", "delta" if self.hedging.fixed > 0 else "edge")
         if self.band_target not in BAND_TARGETS:
             raise ValueError(f"band_target must be one of {BAND_TARGETS}, got {self.band_target!r}")
         if self.batch_size < 1:

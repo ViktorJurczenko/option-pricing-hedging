@@ -216,6 +216,12 @@ def test_test_hedge_inherits_the_training_settings_a_flag_does_not_set(banks):
     assert config.risk == RiskMeasure(alpha=0.9)
 
 
+def test_test_hedge_picks_the_band_target_from_the_inherited_fee_unless_the_flag_sets_it(banks):
+    trained = HedgeTrainConfig(hedging=HedgeSettings(fixed=0.5, kappa=0.02))
+    assert test_hedge.eval_config(hedge_test_args(banks), trained).band_target == "delta"
+    assert test_hedge.eval_config(hedge_test_args(banks, "--band_target", "edge"), trained).band_target == "edge"
+
+
 def test_test_hedge_needs_a_kappa_to_add_a_fee_to_a_network_saved_without_one(banks):
     trained = HedgeTrainConfig(hedging=HedgeSettings(kappa=None))  # as the networks trained without a fee store it
     with pytest.raises(ValueError, match="kappa is needed when fixed > 0"):
@@ -257,6 +263,8 @@ def test_test_hedge_scores_the_network_at_its_training_settings(banks, checkpoin
     saved = json.load(open(report, encoding="utf-8"))
     assert saved["settings"]["hedging"]["proportional"] == 0.01 and saved["settings"]["risk"]["alpha"] == 0.9
     assert saved["settings"]["checkpoint"] == checkpoint
+    # no fee, so the bands trade to their edge, and both the printout and the report say so
+    assert saved["settings"]["band_target"] == "edge" and "both bands trade to their edge" in out
     # the table prints the saved metrics: the network's CVaR, to the table's 3 decimals
     network_cvar = float(rows[-1].split(" | ")[4])
     assert network_cvar == pytest.approx(saved["metrics"][NETWORK]["cvar"], abs=5e-4)
