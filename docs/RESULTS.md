@@ -43,25 +43,26 @@ Continuous moneyness sampling, a smooth target and more paths per label took the
 
 Full analysis: [legacy-surrogate.md](results/legacy-surrogate.md).
 
-## Deep Hedging baselines
+## Deep Hedging
 
-What the baselines achieve on the American put before any learning, on 20,000 test paths across the contract family. They are what the Deep Hedging network will be scored against. The network is not trained yet.
+A small neural network that hedges a sold American put under trading costs, trained directly on the P&L it ends with. It is scored by its conditional value at risk (CVaR), the mean P&L of the worst 5% of paths, on 20,000 test paths, next to the best hedge without a network, a tuned Whalley-Wilmott band.
 
-| Hedger, 1% proportional cost | Tuned value | Mean costs ($) | Std P&L ($) | 95% CVaR ($) |
-|---|---|---|---|---|
-| Delta, daily | | 5.14 | 2.32 | -10.42 |
-| Fixed band | half-width 0.075 shares | 1.83 | **1.28** | -4.73 |
-| **Whalley-Wilmott band** | `γ` = 1.4 per $ | **1.61** | 1.31 | **-4.61** |
+| Cost | Whalley-Wilmott, 95% CVaR ($) | Network, 95% CVaR ($) | Tail loss saved |
+|---|---|---|---|
+| 0.005% and a 0.1-cent fee (realistic, one seed) | -1.13 | **-1.03** | 9% |
+| 0.1% | -1.55 | **-1.32** | 15% |
+| 1% | -4.61 | **-3.66** | 21% |
+| 1% and a 5-cent fee per trade | -6.33 | **-4.70** | 26% |
 
-Protocol: one contract per path (`T` 3 months to 1 year, `σ` 15-30%, `r` 2-6%, `S_0/K` 0.9-1.1), test bank seed 3, bands tuned on CVaR on a validation bank of 10,000 paths (seed 2). P&L in dollars at K = 100.
+Protocol: one contract per path (`T` 3 months to 1 year, `σ` 15-30%, `r` 2-6%, `S_0/K` 0.9-1.1), test bank seed 3, bands tuned on CVaR on a validation bank of 10,000 paths (seed 2). The network's scores are means over 4 training seeds, except the realistic row, which is one seed. P&L in dollars at K = 100, higher is better.
 
-Daily delta hedging spends 83% of the median premium on costs. The no-trade bands more than halve its tail loss, and Whalley-Wilmott leads the fixed band by $0.12 ± 0.03 of CVaR. At zero cost the delta hedge leaves 5.6% of the unhedged standard deviation.
+The network has the best tail at every cost. With the 5-cent fee it also has the best mean P&L, and trades least. At 1% it pays about 6.5 cents more in costs per path than the band for its milder tail.
 
-Full analysis: [hedging-results.md, First evaluation](results/hedging-results.md#first-evaluation). The design of the hedger is in [hedging-training.md](results/hedging-training.md).
+Results and discussion: [README](../README.md#deep-hedging-a-hedger-trained-through-its-pl). How the model is built: [hedging-training.md](results/hedging-training.md). The experiments: [hedging-rounds.md](results/hedging-rounds.md).
 
 ## Legacy hedging model (SAC)
 
-The project's first hedger, a Soft Actor-Critic agent, against delta hedging and no-trade bands. It is kept for one later comparison with Deep Hedging. These numbers are distorted by two accounting bugs in its environment, so they are not comparable with the Deep Hedging baselines above.
+The project's first hedger, a Soft Actor-Critic agent, against delta hedging and no-trade bands. It is kept for one later comparison with Deep Hedging. These numbers are distorted by two accounting bugs in its environment, so they are not comparable with the Deep Hedging results above.
 
 | Policy, 1% cost + $0.05 per trade | Call: 95% CVaR, ×K | Put: 95% CVaR, ×K |
 |---|---|---|

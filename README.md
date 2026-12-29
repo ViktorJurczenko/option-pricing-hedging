@@ -4,9 +4,8 @@ This project aims at pricing and hedging American options. It is built
 from first principles in Python and PyTorch. The project goes from
 closed-form Black-Scholes to binomial trees and Longstaff-Schwartz
 Monte-Carlo, then to a neural network that prices American puts in
-microseconds, and a Deep Hedging network that will learn to hedge an
-American put under trading costs. The hedging pipeline and its baselines
-are built and measured. The network is not trained on the full banks yet.
+microseconds, and a Deep Hedging network that hedges an American put under
+trading costs.
 
 It is a personal research project, and my first in quantitative finance.
 
@@ -27,18 +26,18 @@ below gives the command, or the function call, that produces it.
   before maturity. A separate regression of pathwise deltas cut the
   out-of-the-money delta error from 0.2-0.9 to under 0.02, and made hedging
   at the LSM delta as good as hedging at the exact delta.
-- **No-trade bands more than halve delta hedging's tail loss.** On 20,000
-  American puts at a 1% trading cost, a tuned Whalley-Wilmott band raises
-  the 95% conditional value at risk (CVaR) of the hedger's P&L from
-  -$10.42 for daily delta hedging to -$4.61. These are the baselines the
-  Deep Hedging network must beat. The network is not trained on the full
-  banks yet.
+- **A neural hedger that beats the tuned bands.** On 20,000 unseen American
+  puts, the Deep Hedging network has a milder tail than the best hedge
+  without a network at every trading cost tested. The mean loss of its worst
+  5% of paths is 15% smaller at a 0.1% cost, 21% smaller at 1%, and 26%
+  smaller when a 5-cent fee is added to 1%. At realistic costs, 0.005% and a
+  0.1-cent fee per trade, it is still 9% smaller.
 - **A neural pricer for American puts.** An MLP trained on binomial-tree
   prices gives price, delta and gamma in 6-9 µs per option in batches,
   360-510× faster than the tree it learned from. Its mean error is $0.0004
   at $K$ = 100 (0.43 bp of implied volatility) against an independent, finer
   tree. Every design choice was picked by seeded ablations.
-- **Tested.** 883 tests (unit, integration, CLI smoke tests), plus a
+- **Tested.** 1537 tests (unit, integration, CLI smoke tests), plus a
   mutation check on the surrogate's evaluation code.
 
 ## Methods and references
@@ -52,7 +51,7 @@ below gives the command, or the function call, that produces it.
 | Pathwise derivative estimates | The LSM delta regression | Broadie & Glasserman (1996), *Management Science* |
 | Soft Actor-Critic (SAC) | The legacy RL hedging agent | Haarnoja et al. (2018), *ICML* |
 | No-trade band hedging (Whalley-Wilmott, and a fixed band) | The hedging baselines under costs, tuned on validation paths | Whalley & Wilmott (1997), *Mathematical Finance* |
-| Deep Hedging | The hedger being built, a network trained through the P&L (not trained on the full banks yet) | Buehler et al. (2019), *Quantitative Finance* |
+| Deep Hedging | The hedger, a network trained through the P&L | Buehler et al. (2019), *Quantitative Finance* |
 | No-transaction band network | The Deep Hedging policy's output, a band around delta | Imaki et al. (2021), *arXiv:2103.01775* |
 
 ## Project status
@@ -63,7 +62,7 @@ below gives the command, or the function call, that produces it.
 | LSM Greeks and exercise rule | Done |
 | MLP surrogate for American puts | Done |
 | RL hedging (SAC) | Legacy: the first hedger, kept for one later comparison with Deep Hedging |
-| Deep Hedging | In progress: the pipeline is built and the baselines are measured. The network is not trained on the full banks yet. The training runs come next |
+| Deep Hedging | Network done: trained and measured at four cost settings. Only an optional comparison with SAC is left |
 | Dividend-paying stocks, fast American-put benchmarks | Planned |
 
 The detailed plan is in the [roadmap](.claude/PLAN.md) and the finished
@@ -78,7 +77,7 @@ found along the way, with its root cause and fix, is in the
 | **European pricing** | Closed-form Black-Scholes and Monte-Carlo simulation, cross-checked against each other. |
 | **American pricing** | A Cox-Ross-Rubinstein binomial tree, a vectorized batch tree (CRR, BBS, BBSR), and Longstaff-Schwartz least-squares Monte-Carlo with simple or Laguerre polynomial bases, an optional European control variate, and delta/gamma from a regression of pathwise deltas. |
 | **ML surrogate pricer** | A smooth MLP trained on binomial-tree prices of American puts, giving price, delta and gamma in microseconds per option in batches. The Deep Hedging pipeline reads its premiums, deltas and gammas. |
-| **Deep Hedging** | One differentiable P&L for the short American put (cash account, proportional and fixed costs, exercise at the tree's boundary), the baselines (no hedge, delta, a fixed band, Whalley-Wilmott) and a no-transaction band network trained on a risk measure of that P&L. The network is not trained on the full banks yet. |
+| **Deep Hedging** | One differentiable P&L for the short American put (cash account, proportional and fixed costs, exercise at the tree's boundary), the baselines (no hedge, delta, a fixed band, Whalley-Wilmott) and a no-transaction band network trained on a risk measure of that P&L. |
 | **Legacy RL hedging** | The earlier Soft Actor-Critic agent and its Gym-style environment, kept in `legacy/` subpackages. |
 
 ## Results
@@ -325,97 +324,135 @@ prices, whose write-up is in
 
 ### Deep Hedging: a hedger trained through its P&L
 
-The hedger sells an American put and trades the stock to offset it. Under
-trading costs, the textbook delta hedge is no longer the best it can do:
-rebalancing every day costs more than the risk it removes. Deep Hedging
-(Buehler et al. 2019) learns the hedge by simulation. A network chooses the
-position on every day of many simulated paths. The P&L of each path is a
-known formula, so training minimizes a risk measure of the final P&L
-directly, by backpropagating through whole paths. There is no reward
-shaping, so the training objective is the metric the hedge is judged on.
-
-| Piece | What it does |
-|---|---|
-| P&L | One differentiable function books every hedge: the premium received at the sale, a cash account at the risk-free rate, the gains of the shares held, the cost of every trade and the payoff at exercise. Training, testing and every baseline go through it. |
-| Exercise | The holder exercises on the first day the stock is at or below the early-exercise boundary of a binomial tree. |
-| Pricing model | The MLP surrogate above gives the premium, delta and gamma of a different contract on every path, in microseconds. |
-| Policy | A no-transaction band network (Imaki et al. 2021). From the log-moneyness, the time left, $\sigma$, $r$, the surrogate's delta and gamma, and the position it holds, it outputs a band around that delta. The position is held while it stays inside the band. When it leaves, it is moved to the band's edge, then a third output moves it on, up to 90% of the way to delta. The untrained network starts as the delta hedge. |
-| Objective | The 95% CVaR of the final P&L, the entropic risk or the variance. |
-
-**Status.** The pipeline is built: the bank of simulated paths, the
-network, its training loop and the evaluation. **The network is not
-trained on the full banks yet.** The first measured results are the
-baselines it will be compared with, below. Its own results will be added
-here.
-
-#### Under 1% costs, no-trade bands cut delta hedging's tail loss by more than half
-
-The hedger sells an American put at the surrogate's price and trades the
-stock daily until the holder exercises or the put expires. The holder
-exercises on the first day the stock is at or below the early-exercise
-boundary of a binomial tree. The P&L books the premium, a cash account at
-the risk-free rate, the cost of every trade and the payoff. It is
-discounted to the sale date, in dollars at $K$ = 100. The 95% CVaR is the
-mean P&L of the worst 5% of paths, so higher is better.
-
 ```
-python -m optionpricing.ml.hedging.generate_hedge_dataset --split val --n_contracts 10000 --output_dir artifacts/runs/hedging/2026-11-17_baselines-eval    # ~2 min on 6 cores
-python -m optionpricing.ml.hedging.generate_hedge_dataset --split test --n_contracts 20000 --output_dir artifacts/runs/hedging/2026-11-17_baselines-eval   # ~3 min
+python -m optionpricing.ml.hedging.generate_hedge_dataset --split train                     # 50,000 paths, ~5.4 min on 6 cores
+python -m optionpricing.ml.hedging.generate_hedge_dataset --split val --n_contracts 10000   # ~1.3 min
+python -m optionpricing.ml.hedging.generate_hedge_dataset --split test --n_contracts 20000  # ~2.3 min
+python main.py train-hedge --proportional 0.01 --seed 1                                     # 1% cost, ~13 min
+python main.py test-hedge                                                                   # score it next to the baselines, ~15 s
 ```
 
-The scores come from `test-hedge`, at each cost, on these two banks.
+These commands train and score one network at a 1% cost. For the 5-cent fee,
+add `--fixed 0.05` to the training and wider band grids to the test, as in
+[Reproducing the runs](docs/results/hedging-training.md#reproducing-the-runs).
+
+Like the surrogate, four trained hedgers are in the repository, one for each
+cost in the results below (training seed 1 of each). Once the validation and
+test banks are generated, they can be scored without training:
 
 ```
-python main.py test-hedge --baselines_only --test_path artifacts/runs/hedging/2026-11-17_baselines-eval/hedge_test.npz --valid_path artifacts/runs/hedging/2026-11-17_baselines-eval/hedge_val.npz                      # zero cost, ~15 s
-python main.py test-hedge --baselines_only --test_path artifacts/runs/hedging/2026-11-17_baselines-eval/hedge_test.npz --valid_path artifacts/runs/hedging/2026-11-17_baselines-eval/hedge_val.npz --proportional 0.01  # 1% cost
+C=artifacts/checkpoints/hedge_network
+python main.py test-hedge --checkpoint_path ${C}_realistic.pth        # seed 1 CVaR -$1.03
+python main.py test-hedge --checkpoint_path ${C}_cost01pct.pth        # seed 1 CVaR -$1.31
+python main.py test-hedge --checkpoint_path ${C}_cost1pct.pth         # seed 1 CVaR -$3.66
+python main.py test-hedge --checkpoint_path ${C}_cost1pct_fee5c.pth   # seed 1 CVaR -$4.71
 ```
 
-**At zero cost, the daily delta hedge leaves 5.6% of the unhedged standard deviation.**
+The network's score is the one in the comment. The default band grids do not
+always hold the best bands, so compare them with the grids in [Reproducing the runs](docs/results/hedging-training.md#reproducing-the-runs).
 
-| Hedger | Mean P&L (¢) | Std P&L ($) | 95% CVaR ($) |
-|---|---|---|---|
-| No hedge | -3.3 ± 5.2 | 7.29 | -15.26 |
-| **Delta, daily** | +0.7 ± 0.3 | **0.40** | **-0.93** |
+**What it learns.** The hedger sells an American put and trades the stock to
+offset it. Rebalancing to delta every day removes most of the risk, but each
+trade costs money. The network decides each day whether to trade, and how
+far. It is trained by Deep Hedging (Buehler et al. 2019). It hedges
+thousands of simulated paths from the sale to the exercise, and gradient
+descent improves it directly on the P&L it ends with. The objective is the
+95% conditional value at risk (CVaR), the mean P&L of the worst 5% of paths. No labels are needed, and
+the network is trained on the number it is judged by.
 
-**At a 1% proportional cost, the no-trade bands more than halve the tail loss.**
+**The model.** 4 hidden layers of 32 SiLU units. Each day they read the stock
+price, the time left, the volatility, the rate, the surrogate's delta and
+gamma, and the shares held. They output a no-trade band around delta (Imaki
+et al. 2021) and a target. Inside the band the hedger does nothing. Outside
+it, the hedger trades to the target, between the band's edge and delta. Each
+choice was tested against its alternatives:
 
-| Hedger | Tuned parameter | Mean costs ($) | Trades per path | Std P&L ($) | 95% CVaR ($) |
-|---|---|---|---|---|---|
-| No hedge | | 0 | 0 | 7.29 | -15.26 |
-| Delta, daily | | 5.14 | 191 | 2.32 | -10.42 |
-| Fixed band | half-width 0.075 shares | 1.83 | 52 | **1.28** | -4.73 |
-| **Whalley-Wilmott band** | risk aversion 1.4 per $ | **1.61** | **46** | 1.31 | **-4.61** |
+| Choice | Tested against | Why it won |
+|---|---|---|
+| A gate that gives the decision to trade a gradient | no gate | under the fee, the CVaR is -$4.89 without the gate and -$4.66 with it, and the runs are stable |
+| Gate width 0.3 shares | 0.03, 0.1 | best mean P&L under the fee, for a CVaR within 5 cents of the best |
+| Trained on CVaR at 95% | 80%, 90% | best mean P&L under the fee. 90% has a slightly better tail (CVaR -$4.64, against -$4.70 at 95%), and 80% a worse one |
+| Tail threshold read off each batch | a learned threshold | the learned one lagged behind the loss and froze the training |
+| 50 epochs | 75 | 75 gain nothing beyond noise |
+| Learning rate 0.01 | 0.001, 0.003 | lowest validation loss (one seed) |
+| No exercise-boundary input | the distance to the boundary | it adds at most a cent |
 
-Protocol: one contract per path, drawn uniformly over $T$ from 3 months to
-1 year, $\sigma$ 15-30%, $r$ 2-6% and $S_0/K$ 0.9-1.1. The test bank has 20,000
-paths (seed 3). Each band's parameter was tuned on CVaR on a separate
-validation bank of 10,000 paths (seed 2), over the default grids of
-`hedge_baselines.py`: 13 half-widths from 0 to 0.4 shares and 9 risk
-aversions from 0.1 to 10 per $. Deltas come from the
-surrogate, settlement is in cash. Mean P&L is given ± one standard error.
-Run on 2026-11-17.
+**Results.** Every hedger is scored on the same 20,000 test paths, with
+contracts of 3 months to 1 year, $\sigma$ 15-30%, $r$ 2-6% and $S_0/K$ 0.9-1.1.
+The network's rows are means over 4 training seeds, except at the realistic
+cost, where one seed was trained. Each band has one parameter, tuned on 10,000
+other paths. Whalley-Wilmott is a formula for the band's width. Amounts are in
+dollars at $K$ = 100.
 
-- **The P&L shows no visible bias.** A hedger who sells at a fair premium
-  makes 0 on average. The no-hedge mean is within one standard error of 0.
-  The delta hedge's mean is 2.4 standard errors above 0, but it is under a
-  cent, small next to its $0.40 standard deviation. Its source is still
-  being checked.
-- **Daily delta hedging spends most of the premium on costs.** It pays
-  $5.14 per path on average, 83% of the median premium of $6.16. The two
-  bands trade about 4 times less and cut the costs by about two thirds.
-- **Whalley-Wilmott is the best baseline.** Its CVaR is $0.12 above the
-  fixed band's, with a paired bootstrap standard error of $0.03. Its width
-  follows the put's gamma and the share price, so one tuned parameter fits
-  every contract of the family. A fixed width does not follow gamma, so it
-  fits the family less well.
+| Cost | Hedger | 95% CVaR ($) | Mean P&L ($) | Std P&L ($) | Costs ($) | Trades per path |
+|---|---|---|---|---|---|---|
+| 0.005% and a 0.1-cent fee (realistic) | Delta, daily | -1.20 | -0.21 | **0.41** | 0.22 | 191 |
+| | Whalley-Wilmott band | -1.13 | -0.12 | 0.42 | 0.13 | **103** |
+| | **Network** | **-1.03** | -0.12 | 0.47 | 0.13 | 106 |
+| 0.1% | Delta, daily | -1.72 | -0.51 | **0.47** | 0.51 | 191 |
+| | Whalley-Wilmott band | -1.55 | -0.32 | 0.50 | **0.32** | 115 |
+| | **Network** | **-1.32** | **-0.31** | 0.52 | **0.32** | **105** |
+| 1% | Delta, daily | -10.42 | -5.13 | 2.32 | 5.14 | 191 |
+| | Whalley-Wilmott band | -4.61 | **-1.60** | 1.31 | **1.61** | **46** |
+| | **Network** | **-3.66** | -1.66 | **1.09** | 1.68 | 52 |
+| 1% and a 5-cent fee | Delta, daily | -26.43 | -14.63 | 5.90 | 14.64 | 191 |
+| | Whalley-Wilmott band | -6.33 | -2.15 | 1.70 | 2.16 | 7.6 |
+| | **Network** | **-4.70** | **-1.65** | **1.62** | **1.67** | **6.1** |
+
+CVaR and mean P&L: higher is better. The other columns: lower is better.
+The Whalley-Wilmott band trades back to delta with a fee and to its edge
+otherwise, whichever suits it best.
+Without any hedge the CVaR is -$15.26. The realistic rows were measured
+2026-12-29 and the others 2026-12-19. A 1% cost and a 5-cent fee are far above
+what a liquid stock really costs. They are used to make the effect of costs
+easy to see.
+
+- **The network has the best tail at every cost.** Its lead over
+  Whalley-Wilmott is $0.23 at 0.1%, $0.96 at 1% and $1.63 with the 5-cent fee,
+  each at least 20 standard errors. The four seeds agree to within a few cents.
+- **It still wins at realistic costs.** At 0.005% and a 0.1-cent fee, the CVaR
+  is -$1.03 for the network and -$1.13 for each of the two bands. That is a tail loss
+  9% smaller than the bands', a lead of 12 standard errors on the test paths. The mean P&L and the
+  costs are the same as the bands' to the cent. The margin is small because
+  costs are small: even delta hedging every day is only $0.17 behind. This is
+  one training seed.
+- **With the 5-cent fee, it wins on every column.** It learned to trade less often
+  and to go further toward delta each time, so that each fee buys a longer
+  rest.
+- **At 1%, it pays for its safety.** It pays about 6.5 cents more in costs
+  per path than Whalley-Wilmott. In exchange, its worst paths lose about a
+  fifth less.
+- **Delta hedging every day is a poor choice under high costs.** With the
+  5-cent fee, it does worse than no hedge at all.
+- **No weak region was found at 0.1%, 1% and 1% with the fee.** Split by
+  maturity, volatility and starting price, the test paths form 18 groups. The
+  network beats the bands in all of them. The split was not run at the
+  realistic cost.
+
+**Known limitations.**
+- **Volatility and rate are constant.** Each path keeps the same volatility
+  and rate from start to end, and the hedger knows both. In a real market
+  they move, and the stock alone cannot hedge that risk.
+- **The bands have one parameter for the whole family.** The network adapts to
+  each contract. Bands tuned per group of contracts would be a stronger
+  opponent, and have not been tried.
+- **Training still has rare bad epochs.** With the fee, one seed of four had
+  one. The best epoch is the one kept, so its final score is in line with the
+  others.
+- **Puts only**, up to one year, with one network trained per trading cost.
+- **One put at a time.** Each path hedges a single sold put. A next step is to
+  hedge a bag of options together, where their risks partly offset and one
+  trade in the stock serves them all. See the
+  [roadmap](.claude/PLAN.md#hedging-a-bag-of-options).
+
+How the model is built, step by step, is in
+[`docs/results/hedging-training.md`](docs/results/hedging-training.md). The
+experiments behind each choice are in
+[`docs/results/hedging-rounds.md`](docs/results/hedging-rounds.md).
 
 **The legacy hedger.** Before Deep Hedging, the project hedged with a
 Soft Actor-Critic agent. It is kept in the `legacy/` subpackages, and its
 results are in [`docs/results/hedging-rl.md`](docs/results/hedging-rl.md).
-
-Full analysis: [`docs/results/hedging-results.md`, First
-evaluation](docs/results/hedging-results.md#first-evaluation). The design of
-the hedger is in [`docs/results/hedging-training.md`](docs/results/hedging-training.md).
 
 ## Setup
 
@@ -427,8 +464,9 @@ pip install -e .        # optional: makes `optionpricing` importable from anywhe
 Pinned versions match the development environment (Python 3.13, PyTorch
 2.11 CPU build). No GPU is needed: training falls back to CPU when CUDA is
 unavailable. Generated datasets, checkpoints, logs and experiment runs go to
-`artifacts/`, which is gitignored except for the trained surrogate,
-`artifacts/checkpoints/put_surrogate.pth`.
+`artifacts/`, which is gitignored except for the trained models in
+`artifacts/checkpoints/`: the surrogate (`put_surrogate.pth`) and the four
+hedgers (`hedge_network_*.pth`).
 
 ## Usage
 
@@ -477,12 +515,13 @@ python -m pytest tests/                            # everything
 python -m tests.mutation.tree_evaluation_mutants   # the evaluation's tests must catch 14 planted bugs
 ```
 
-883 tests (2026-11-10, `pytest --collect-only -q`). The 784 unit tests
+1537 tests (2026-12-29, `pytest --collect-only -q`). The 1428 unit tests
 cover the closed-form formulas, basis-function derivatives against finite
 differences, the batch tree against hand-worked trees, the surrogate's
 dataset, model, pricer, training and evaluation, the hedging environment's
 reward arithmetic, the policy's action modes, the baselines, the SAC
-training loop and the repository's hooks. The 99 integration tests cover
+training loop, the Deep Hedging P&L, network and training, and the
+repository's hooks. The 109 integration tests cover
 Monte-Carlo and LSM convergence to their closed-form and tree counterparts,
 seeded policy comparisons, the ablation runner, and a CLI smoke test for
 every command.
@@ -504,7 +543,7 @@ main.py                 the CLI entry point
 scripts/                one module per main.py command
 tests/                  unit/, integration/, mutation/
 docs/                   architecture.md (code map), RESULTS.md (results index), results/
-artifacts/              generated datasets, checkpoints, runs (gitignored, except the trained surrogate)
+artifacts/              generated datasets, checkpoints, runs (gitignored, except the shipped models)
 ```
 
 Pricers are grouped by option class, everything learned lives in
@@ -532,8 +571,8 @@ result is.
   command's flags, the test layout and design notes.
 - [`docs/results/`](docs/results/): measured results in full, on
   [the surrogate's data, loss, network and results](docs/results/surrogate.md),
-  [the Deep Hedging design](docs/results/hedging-training.md) and
-  [its results](docs/results/hedging-results.md),
+  [the Deep Hedging model and its results](docs/results/hedging-training.md) and
+  [its experiment log](docs/results/hedging-rounds.md),
   [the legacy SAC hedger](docs/results/hedging-rl.md),
   [hedging baselines under costs](docs/results/hedging-costs.md) and
   [the legacy LSM-trained surrogate](docs/results/legacy-surrogate.md).
