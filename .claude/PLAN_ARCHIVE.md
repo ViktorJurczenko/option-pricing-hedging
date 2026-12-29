@@ -11,6 +11,18 @@ Entry format:
 **Links:** commits `abc1234`..., BUGS entries, docs/results, README section.
 ```
 
+## Hedging rebuild (2026-11-13 -> 2026-12-29, done)
+- Rebuilt the American-put hedger as Deep Hedging, because the old environment booked each hedge one step late ([B-037](BUGS.md#b-037-hedgingenv-applies-each-hedge-one-step-late)) and had no cash account ([B-038](BUGS.md#b-038-hedging-pl-has-no-cash-account-so-the-delta-baseline-hedges-the-wrong-liability)). One differentiable function, `hedge_pnl`, now books every P&L, for training, evaluation and the baselines.
+- The holder exercises on the tree's boundary, and `PutSurrogate` gives the price, delta and gamma. One network covers a family of contracts.
+- The policy is a no-trade band around delta with a learned target, trained on the 95% CVaR of whole paths.
+- Under a fixed fee, training froze and the target was never learned. A straight-through gate on the decision to trade, the CVaR threshold read off each batch, a start at the best constant band and a guard on gradient spikes fixed it ([B-043](BUGS.md#b-043), [B-045](BUGS.md#b-045), [B-046](BUGS.md#b-046-the-fee-trained-network-never-learns-its-target-output), [B-048](BUGS.md#b-048), [B-050](BUGS.md#b-050)).
+- Six rounds of experiments set the defaults: gate width 0.3 shares, CVaR at 95%, 50 epochs. The input for the distance to the exercise boundary was tried and removed.
+- The settlement is a function, like the policy, and four trained networks ship with the repository.
+- SAC was moved to `legacy/` and not retrained on the new P&L. The user closed that optional comparison on 2026-12-29.
+
+**Outcome:** the network has the best 95% CVaR of all the hedgers tested, over 4 training seeds: a tail loss 9% smaller than the Whalley-Wilmott band's at realistic costs, 15% at 0.1%, 21% at 1% and 26% at 1% with a 5-cent fee. The lead holds on two fresh sets of 20,000 paths.
+**Links:** commits `6003107`..`dd58049`; [`docs/results/hedging-training.md`](../docs/results/hedging-training.md) (the model), [`docs/results/hedging-rounds.md`](../docs/results/hedging-rounds.md) (the experiments); [README, Deep Hedging](../README.md#deep-hedging-a-hedger-trained-through-its-pl).
+
 ## Agent tooling tune-up (2026-12-24 -> 2026-12-24, done)
 - The commit gate runs on the PowerShell tool as well as Bash, reads PowerShell here-strings, and recognises git by path, in quotes and after global options.
 - Moved the review agents and `test-agent` to the current Sonnet and Opus.

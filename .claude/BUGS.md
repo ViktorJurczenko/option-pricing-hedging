@@ -45,8 +45,8 @@ Open and deferred issues first, then newest first.
 | [B-041](#b-041) | train-hedge-legacy passed the path count as the value function's step count | Hedging and RL | fixed | 2026-11-15 |
 | [B-040](#b-040) | GBM drops a step when maturity * sampling is just below a whole number | Pricing | fixed | 2026-11-15 |
 | [B-039](#b-039) | train-hedge-legacy runs differ on the same --seed | Hedging and RL | deferred | 2026-11-13 |
-| [B-038](#b-038) | Hedging P&L has no cash account, so the delta baseline hedges the wrong liability | Hedging and RL | open | 2026-11-13 |
-| [B-037](#b-037) | HedgingEnv applies each hedge one step late | Hedging and RL | open | 2026-11-13 |
+| [B-038](#b-038) | Hedging P&L has no cash account, so the delta baseline hedges the wrong liability | Hedging and RL | deferred | 2026-11-13 |
+| [B-037](#b-037) | HedgingEnv applies each hedge one step late | Hedging and RL | deferred | 2026-11-13 |
 | [B-002](#b-002) | Price-vs-Binomial-Tree drift comparisons are noisy across seeds | Pricing | deferred | 2026-09-29 |
 | [B-047](#b-047) | Formulas render broken on GitHub after the move to plain-dollar math | Tooling and tests | fixed | 2026-12-02 |
 | [B-046](#b-046) | The fee-trained network never learns its target output | Hedging and RL | fixed | 2026-12-02 |
@@ -1158,15 +1158,15 @@ already show this spread. `test-hedge-legacy` is not affected: its output
 on a given checkpoint and `--seed` is identical run to run.
 
 **Status:** deferred. The legacy stack is kept frozen to reproduce the old
-results, and the Deep Hedging trainer seeds every run (`.claude/PLAN.md`,
-"Hedging rebuild", "Policy and training loop"). The fix would be to seed
+results, and the Deep Hedging trainer seeds every run
+(`optionpricing/ml/hedging/hedge_training.py`). The fix would be to seed
 `torch` and `random` from `--seed` in `scripts/train_hedge_legacy.py`.
 
 <a id="b-038"></a>
 
 ### B-038 Hedging P&L has no cash account, so the delta baseline hedges the wrong liability
 
-Status: open · Found: 2026-11-13 · Files: `optionpricing/hedging/legacy/env.py`
+Status: deferred · Found: 2026-11-13 · Files: `optionpricing/hedging/legacy/env.py`
 
 **Symptom:** found by an external review of the hedging code. The env's P&L is `Σ δ_t (S_{t+1} - S_t) - costs - payoff`. The
 premium is never received and the cash leg earns no interest. On European
@@ -1195,9 +1195,10 @@ review on an earlier snapshot of the same env, not re-verified here. Every numbe
 in `docs/results/hedging-rl.md` and `docs/results/hedging-costs.md` uses
 this accounting.
 
-**Status:** to be fixed by the hedging rebuild (`.claude/PLAN.md`,
-"Hedging rebuild"), which books the P&L in discounted terms with the
-premium received at t = 0. The table was measured with a standalone NumPy
+**Status:** not fixed in the legacy environment, which is kept frozen.
+Deep Hedging replaced it with `hedge_pnl`
+(`optionpricing/hedging/pnl.py`), which books the P&L in discounted
+terms with the premium received at t = 0. The table was measured with a standalone NumPy
 script (Black-Scholes delta from `scipy.stats.norm`, not the project's env),
 not kept in the repository.
 
@@ -1205,7 +1206,7 @@ not kept in the repository.
 
 ### B-037 HedgingEnv applies each hedge one step late
 
-Status: open · Found: 2026-11-13 · Files: `optionpricing/hedging/legacy/env.py`
+Status: deferred · Found: 2026-11-13 · Files: `optionpricing/hedging/legacy/env.py`
 
 **Symptom:** found while reading `step()` for the hedging rebuild. The
 action chosen at row t only earns from row t + 1. On European calls
@@ -1236,8 +1237,9 @@ extra stale-hedge error, which a learned policy can partly undo by
 anticipating the next move of delta (the residual action can shift it by
 up to `residual_scale`).
 
-**Status:** to be fixed by the hedging rebuild (`.claude/PLAN.md`,
-"Hedging rebuild"), whose P&L has `δ_k` chosen at `t_k` earn
+**Status:** not fixed in the legacy environment, which is kept frozen.
+Deep Hedging replaced it with `hedge_pnl`
+(`optionpricing/hedging/pnl.py`), whose P&L has `δ_k` chosen at `t_k` earn
 `δ_k (S̃_{k+1} - S̃_k)`. Measured with a standalone NumPy script
 (Black-Scholes delta from `scipy.stats.norm`, not the project's env), not
 kept in the repository.

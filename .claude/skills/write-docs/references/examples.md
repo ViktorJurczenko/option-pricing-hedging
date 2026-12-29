@@ -39,7 +39,7 @@ These chapters write math in Unicode code blocks. New and rewritten chapters use
 | What | Where | What to imitate |
 |---|---|---|
 | Bug entry | [B-031](../../../BUGS.md#b-031-early-stopping-cut-longer-cosine-schedules-short) in `.claude/BUGS.md` | Symptom with numbers, mechanism, impact, fix with its test |
-| Plan entry | `.claude/PLAN.md`, "Hedging rebuild" | A Goal paragraph with the problem and the approach |
+| Plan entry | `.claude/PLAN.md`, "Stochastic volatility" | A Goal paragraph with the problem and the approach |
 
 ## Explanations in general
 

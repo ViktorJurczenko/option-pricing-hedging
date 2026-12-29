@@ -61,8 +61,8 @@ below gives the command, or the function call, that produces it.
 | European and American pricers | Done |
 | LSM Greeks and exercise rule | Done |
 | MLP surrogate for American puts | Done |
-| RL hedging (SAC) | Legacy: the first hedger, kept for one later comparison with Deep Hedging |
-| Deep Hedging | Network done: trained and measured at four cost settings. Only an optional comparison with SAC is left |
+| RL hedging (SAC) | Legacy: the first hedger, replaced by Deep Hedging |
+| Deep Hedging | Done: trained and measured at four cost settings |
 | Dividend-paying stocks, fast American-put benchmarks | Planned |
 
 The detailed plan is in the [roadmap](.claude/PLAN.md) and the finished

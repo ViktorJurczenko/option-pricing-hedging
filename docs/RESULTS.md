@@ -62,7 +62,7 @@ Results and discussion: [README](../README.md#deep-hedging-a-hedger-trained-thro
 
 ## Legacy hedging model (SAC)
 
-The project's first hedger, a Soft Actor-Critic agent, against delta hedging and no-trade bands. It is kept for one later comparison with Deep Hedging. These numbers are distorted by two accounting bugs in its environment, so they are not comparable with the Deep Hedging results above.
+The project's first hedger, a Soft Actor-Critic agent, against delta hedging and no-trade bands. Deep Hedging replaced it. These numbers are distorted by two accounting bugs in its environment, so they are not comparable with the Deep Hedging results above.
 
 | Policy, 1% cost + $0.05 per trade | Call: 95% CVaR, ×K | Put: 95% CVaR, ×K |
 |---|---|---|

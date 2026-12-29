@@ -2,7 +2,7 @@
 
 The SAC hedging agent against the analytic baselines, with the reasons behind its action modes and its checkpointing. The README keeps a summary.
 
-**Status.** Measured 2026-09-30 to 2026-10-01 (commits `c4c34a6`..`be73d51`), **not re-verified** since. Two accounting bugs in the environment distort these numbers. Each hedge earns one step late ([B-037](../../.claude/BUGS.md#b-037-hedgingenv-applies-each-hedge-one-step-late)), and the P&L has no cash account ([B-038](../../.claude/BUGS.md#b-038-hedging-pl-has-no-cash-account-so-the-delta-baseline-hedges-the-wrong-liability)). Most of RL's edge over delta on puts is likely the carry the second bug creates. The hedger is being rebuilt (`.claude/PLAN.md`, "Hedging rebuild"), and these results will be replaced.
+**Status.** Measured 2026-09-30 to 2026-10-01 (commits `c4c34a6`..`be73d51`), **not re-verified** since. Two accounting bugs in the environment distort these numbers. Each hedge earns one step late ([B-037](../../.claude/BUGS.md#b-037-hedgingenv-applies-each-hedge-one-step-late)), and the P&L has no cash account ([B-038](../../.claude/BUGS.md#b-038-hedging-pl-has-no-cash-account-so-the-delta-baseline-hedges-the-wrong-liability)). Most of RL's edge over delta on puts is likely the carry the second bug creates. Deep Hedging replaced this hedger ([hedging-training.md](hedging-training.md)), and SAC was not retrained on the corrected P&L.
 
 ## Setup
 
