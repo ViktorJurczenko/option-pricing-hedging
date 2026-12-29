@@ -24,9 +24,10 @@ def test_simulate_paths_shape_and_start_price():
 def test_an_int_seed_reproduces_the_numbers_of_the_time_first_version():
     # End prices of the first 3 paths, from the committed code before the switch to time-last
     # (GBM(0.2, 100, 0.05, seed=42).simulate_paths(1000, 1.0, 365)[-1, :3]). Every seeded result in the docs
-    # relies on these draws being unchanged.
+    # relies on these draws being unchanged. Regression (B-055): this compared exactly, but the last digits
+    # depend on the platform (off by 3e-13 on Linux). 1e-12 relative allows that, and no change of the draws.
     sim = GBM(sigma=0.2, start_price=100.0, risk_free_rate=0.05, seed=42).simulate_paths(1000, 1.0, 365)
-    np.testing.assert_array_equal(sim[:3, -1], [157.07997475459558, 124.7205830432862, 92.69736995813615])
+    np.testing.assert_allclose(sim[:3, -1], [157.07997475459558, 124.7205830432862, 92.69736995813615], rtol=1e-12)
 
 
 def test_same_seed_is_reproducible():

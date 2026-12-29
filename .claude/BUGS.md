@@ -31,6 +31,7 @@ Open and deferred issues first, then newest first.
 
 | ID | Title | Area | Status | Found |
 |---|---|---|---|---|
+| [B-055](#b-055) | A seeded GBM test failed on Linux by a rounding difference | Tooling and tests | fixed | 2026-12-29 |
 | [B-054](#b-054) | A commit run from PowerShell skipped the commit gate | Tooling and tests | fixed | 2026-12-24 |
 | [B-053](#b-053) | Every commit was blocked because the hooks ran a Python without ruff or pytest | Tooling and tests | fixed | 2026-12-20 |
 | [B-052](#b-052) | HedgeTrainConfig accepted True and overflowing values as a starting half-width | Hedging and RL | fixed | 2026-12-14 |
@@ -1115,6 +1116,8 @@ Status: deferred · Found: 2026-11-17 · Files: `optionpricing/ml/hedging/genera
 
 **Status:** deferred. A crash costs only the rerun, since the generator resumes from its saved blocks (none were lost here). If it repeats, the next thing to try is fewer jobs (`--nb_jobs`) and a look at the handle count while the joblib workers start.
 
+**Seen again (2026-12-29):** the same error at the same `time.sleep(0.01)`, while generating a test bank of 20,000 contracts with `--split test --seed 101` and the default 6 jobs. Seed 102, run right after, finished, and so did a rerun of seed 101. Fewer jobs and the handle count are still untried.
+
 <a id="b-041"></a>
 
 ### B-041 train-hedge-legacy passed the path count as the value function's step count
@@ -1702,6 +1705,22 @@ deterministic evaluation action was updated to match
 (`AmericanHedging/Hedge.py`, `scripts/test_hedge.py`).
 
 ## Tooling and tests
+
+<a id="b-055"></a>
+
+### B-055 A seeded GBM test failed on Linux by a rounding difference
+
+Status: fixed (not reproduced on Linux) · Found: 2026-12-29 · Files: `tests/unit/test_gbm.py`
+
+**Symptom:** an outside run of the test suite on Linux reported one failure, `test_an_int_seed_reproduces_the_numbers_of_the_time_first_version`. The simulated end prices differed by 3e-13 from the expected ones. The test passes on Windows, and the Linux failure was not reproduced here.
+
+**Root cause:** the test compared floats exactly, with values recorded on Windows. The most likely source of the difference is `np.exp`, whose last digit can depend on the platform. A path multiplies 365 of its results, so such differences add up.
+
+**Impact:** the test only. The random draws are the same, and no result changes.
+
+**Fix:** `assert_allclose` with a relative tolerance of 1e-12. It allows the rounding, and a changed draw still fails.
+
+**Regression test:** the test itself. The failure needs another platform, so it does not show on Windows.
 
 <a id="b-054"></a>
 
